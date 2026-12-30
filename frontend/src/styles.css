@@ -203,7 +203,7 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .category { white-space: nowrap; }
 .category select { width: 176px; padding: 4px 8px; }
 .category select.unset { border-color: var(--warn); border-style: dashed; }
-.tag { margin-left: 8px; font-size: 0.82rem; color: var(--ink-2); }
+.tag { display: inline-block; margin-left: 8px; font-size: 0.82rem; color: var(--ink-2); white-space: nowrap; }
 .tag.learned { color: var(--warn); }
 .amount.in { color: var(--income); }
 .details { padding: 6px 0; display: grid; gap: 6px; font-size: 0.92rem; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -299,7 +299,7 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
   .ledger:has(.check) .check { grid-area: 1 / 1; width: auto; }
   .ledger:has(.check) .payee { grid-area: 1 / 2; max-width: none; min-width: 0; width: auto; }
   .ledger:has(.check) .number { grid-area: 1 / 3; border: 0; }
-  .ledger:has(.check) .category { grid-area: 2 / 2; }
+  .ledger:has(.check) .category { grid-area: 2 / 2; white-space: normal; }
   .ledger:has(.check) .date { grid-area: 2 / 3; font-size: 0.88rem; color: var(--ink-2); align-self: center; }
   .preview-rows thead { display: none; }
   .preview-rows .ledger, .preview-rows tbody { display: block; }

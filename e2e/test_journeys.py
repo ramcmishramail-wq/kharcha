@@ -7,6 +7,8 @@ from pathlib import Path
 
 from playwright.sync_api import Page, expect
 
+from kharcha.months import add_months
+
 SAMPLES = Path(__file__).parents[1] / "samples"
 
 
@@ -37,6 +39,16 @@ def test_from_nothing_to_a_sorted_statement(page: Page, site: str) -> None:
     page.get_by_label("Category", exact=True).select_option("No category")
     # Only the card bill is left, because the card itself has not been imported.
     expect(page.locator(".payee-name")).to_have_text(["Card payment"])
+
+
+def test_an_older_statement_is_one_click_away(page: Page, site: str) -> None:
+    first_account(page, site)
+    import_sample(page, "savings-debit-credit.csv", 9)
+    page.get_by_role("link", name="Overview").click()
+    expect(page.get_by_role("heading", name="Nothing recorded in")).to_be_visible()
+    expect(page.get_by_text("Savings is recorded up to 30 Jun 2026")).to_be_visible()
+    page.get_by_role("button", name="Show June 2026").click()
+    expect(page.locator(".hero")).to_have_text("₹27,829")
 
 
 def test_overlap_is_skipped_and_an_import_can_be_undone(page: Page, site: str) -> None:
@@ -137,7 +149,7 @@ def test_budget_goal_and_holding(page: Page, site: str) -> None:
     page.get_by_role("button", name="Add a goal").click()
     page.get_by_label("What for").fill("Laptop")
     page.get_by_label("Target in ₹").fill("60000")
-    page.get_by_label("Needed by").fill(f"{date.today().year + 1}-{date.today():%m}-15")
+    page.get_by_label("Needed by").fill(add_months(date.today(), 11).isoformat())
     page.get_by_role("button", name="Save goal").click()
     expect(page.get_by_text("Save ₹5,000 a month for 12 months")).to_be_visible()
     page.get_by_label("Amount for Laptop").fill("6000")

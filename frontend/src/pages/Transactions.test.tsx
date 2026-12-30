@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SharedProvider } from "../lib/api";
 import { TransactionsPage } from "./Transactions";
 
-const item = {
+const plain = {
   id: 7,
   account_id: 1,
   account: "Bank",
@@ -16,14 +16,17 @@ const item = {
   category: null,
   category_source: "none",
   confidence: null,
+  matched: false,
   note: "",
   splits: [],
 };
 const calls: { method: string; url: string; body: unknown }[] = [];
+let item = plain;
 let failing = false;
 
 beforeEach(() => {
   calls.length = 0;
+  item = plain;
   failing = false;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -80,6 +83,28 @@ it("takes its filters from the address", async () => {
   await screen.findByText(/1 transaction in June 2026/);
   const list = calls.find((call) => call.url.startsWith("/api/transactions?"));
   expect(list?.url).toContain("category=none&month=2026-06&limit=50&offset=50");
+});
+
+it("shows one year of a category until a month is chosen", async () => {
+  show("/transactions?category=3&start=2026-04-01&end=2027-03-31");
+  await screen.findByText(/1 transaction from 1 Apr 2026 to 31 Mar 2027/);
+  const asked = () => calls.findLast((call) => call.url.startsWith("/api/transactions?"))?.url;
+  expect(asked()).toContain("category=3&start=2026-04-01&end=2027-03-31");
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-06" } });
+  await screen.findByText(/1 transaction in June 2026/);
+  expect(asked()).toContain("category=3&month=2026-06&limit");
+});
+
+it("tells half a transfer from a whole one", async () => {
+  for (const [matched, label] of [
+    [false, "To be matched"],
+    [true, "Matched"],
+  ] as const) {
+    item = { ...plain, category_source: "transfer", matched };
+    show();
+    expect(await screen.findByText(label)).toBeTruthy();
+    cleanup();
+  }
 });
 
 it("searches once typing pauses", async () => {

@@ -120,13 +120,15 @@ export function RunningChart({
   const top = ticks[ticks.length - 1] ?? 1;
   const x = (index: number) =>
     PAD.left + 6 + (index / Math.max(days - 1, 1)) * (width - PAD.left - PAD.right - 12);
+  // A refund on the 1st can start a month below zero.
   const y = (paise: number) =>
-    height - PAD.bottom - (paise / top) * (height - PAD.top - PAD.bottom);
+    height - PAD.bottom - (Math.max(paise, 0) / top) * (height - PAD.top - PAD.bottom);
   const path = (series: (number | null)[]) =>
     series
       .flatMap((value, index) => (value === null ? [] : [`${x(index)},${y(value)}`]))
       .map((point, index) => `${index ? "L" : "M"}${point}`)
       .join("");
+  const firstIndex = current.findIndex((value) => value !== null);
   const lastIndex = current.findLastIndex((value) => value !== null);
   const last = current[lastIndex];
   const pick = (clientX: number, box: DOMRect) => {
@@ -184,10 +186,10 @@ export function RunningChart({
               />
             )}
             <path className="line muted" d={path(previous)} />
-            {lastIndex > 0 && (
+            {lastIndex > firstIndex && (
               <path
                 className="area"
-                d={`${path(current)}L${x(lastIndex)},${y(0)}L${x(0)},${y(0)}Z`}
+                d={`${path(current)}L${x(lastIndex)},${y(0)}L${x(firstIndex)},${y(0)}Z`}
               />
             )}
             <path className="line s1" d={path(current)} />

@@ -6,12 +6,13 @@ import { dayName, monthName, parseRupees, plural, rupees, todayIso } from "../li
 import type { Account, Category, Transaction, TransactionPage } from "../lib/types";
 
 const PAGE_SIZE = 50;
-const FILTERS = ["q", "account_id", "category", "source", "month", "sort"] as const;
+const FILTERS = ["q", "account_id", "category", "source", "month", "start", "end", "sort"] as const;
 
-const SOURCE_LABELS: Partial<Record<Transaction["category_source"], string>> = {
-  learned: "Guess",
-  transfer: "Matched",
-};
+function sourceLabel({ category_source: source, matched }: Transaction): string | null {
+  if (source === "learned") return "Guess";
+  if (source === "transfer") return matched ? "Matched" : "To be matched";
+  return null;
+}
 
 export function TransactionsPage() {
   const [params, setParams] = useSearchParams();
@@ -45,6 +46,8 @@ export function TransactionsPage() {
         if (value) next.set(name, value);
         else next.delete(name);
         if (name !== "page") next.delete("page");
+        // A month takes the place of the stretch of time that another page linked to.
+        if (name === "month") for (const edge of ["start", "end"]) next.delete(edge);
         return next;
       },
       { replace: name === "q" },
@@ -94,6 +97,7 @@ export function TransactionsPage() {
   const items = data?.items ?? [];
   const filtered = FILTERS.some((name) => name !== "sort" && params.get(name));
   const months = params.get("month");
+  const [start, end] = [params.get("start"), params.get("end")];
   const pages = Math.ceil((data?.total ?? 0) / PAGE_SIZE);
 
   return (
@@ -158,7 +162,7 @@ export function TransactionsPage() {
           <option value="learned">Guesses to check</option>
           <option value="manual">Set by hand</option>
           <option value="rule">Set by a rule</option>
-          <option value="transfer">Matched transfers</option>
+          <option value="transfer">Recognised transfers</option>
         </select>
         <select
           aria-label="Order"
@@ -199,7 +203,9 @@ export function TransactionsPage() {
           ) : (
             <p>
               {plural(data.total, "transaction")}
-              {months && ` in ${monthName(months)}`}. {rupees(data.money_out_paise)} out,{" "}
+              {months && ` in ${monthName(months)}`}
+              {start && ` from ${dayName(start)}`}
+              {end && ` to ${dayName(end)}`}. {rupees(data.money_out_paise)} out,{" "}
               {rupees(data.money_in_paise)} in.
             </p>
           )}
@@ -281,10 +287,8 @@ export function TransactionsPage() {
                           .join(", ")}
                       </small>
                     )}
-                    {SOURCE_LABELS[item.category_source] && (
-                      <span className={`tag ${item.category_source}`}>
-                        {SOURCE_LABELS[item.category_source]}
-                      </span>
+                    {sourceLabel(item) && (
+                      <span className={`tag ${item.category_source}`}>{sourceLabel(item)}</span>
                     )}
                   </td>
                   <td className="number">
@@ -342,7 +346,9 @@ function Details({ item, categories }: { item: Transaction; categories: Category
           item.confidence !== null &&
           `. The category is a guess from similar payees, ${Math.round(item.confidence * 100)}% sure.`}
         {item.category_source === "transfer" &&
-          ". Matched with the same amount in another of your accounts, so it is not counted as spending."}
+          (item.matched
+            ? ". Matched with the same amount in another of your accounts, so it is not counted as spending."
+            : ". This looks like money moving between your own accounts, so it counts as neither spending nor income. It is matched once the other account’s statement is here.")}
       </p>
       <form onSubmit={submit}>
         <input
@@ -534,7 +540,7 @@ function AddForm({
       </label>
       <label>
         Date
-        <input name="date" type="date" required defaultValue={todayIso()} />
+        <input name="date" type="date" required max={todayIso()} defaultValue={todayIso()} />
       </label>
       <label>
         Account

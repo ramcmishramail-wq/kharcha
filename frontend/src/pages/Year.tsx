@@ -18,11 +18,12 @@ export function YearPage() {
   const { data, error } = useData<Year>(`/years/${year}`);
   const empty = data && data.income.length + data.spending.length === 0;
   // Months still to come would only push the others out of view.
-  const months = data?.months.filter(
+  const shown = data?.months.findLastIndex(
     (month, index) =>
       month <= todayIso().slice(0, 7) ||
       [...data.income, ...data.spending].some((line) => line.months[index]),
   );
+  const months = data?.months.slice(0, (shown ?? 0) + 1);
 
   return (
     <Page
@@ -66,8 +67,8 @@ export function YearPage() {
                 ))}
               </tr>
             </thead>
-            <Group name="Income" lines={data.income} months={months} />
-            <Group name="Spending" lines={data.spending} months={months} />
+            <Group name="Income" lines={data.income} months={months} year={year} />
+            <Group name="Spending" lines={data.spending} months={months} year={year} />
             <tbody>
               <Sum
                 name="Left over"
@@ -120,13 +121,26 @@ function Sum({
   );
 }
 
-function Group({ name, lines, months }: { name: string; lines: YearLine[]; months: string[] }) {
+function Group({
+  name,
+  lines,
+  months,
+  year,
+}: {
+  name: string;
+  lines: YearLine[];
+  months: string[];
+  year: number;
+}) {
+  const range = `start=${year}-04-01&end=${year + 1}-03-31`;
   return (
     <tbody>
       {lines.map((line) => (
         <tr key={line.category_id ?? "none"}>
           <th scope="row">
-            <Link to={`/transactions?category=${line.category_id ?? "none"}`}>{line.name}</Link>
+            <Link to={`/transactions?category=${line.category_id ?? "none"}&${range}`}>
+              {line.name}
+            </Link>
           </th>
           <Money paise={line.total_paise} />
           <Money paise={line.previous_paise} />

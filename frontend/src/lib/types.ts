@@ -38,6 +38,8 @@ export interface Transaction {
   category: string | null;
   category_source: Source;
   confidence: number | null;
+  /** Whether the other half of a transfer is on record as well. */
+  matched: boolean;
   note: string;
   splits: { category_id: number; amount_paise: number }[];
 }
@@ -129,11 +131,14 @@ export interface Overview {
   month: string;
   total: MonthTotal;
   previous: MonthTotal;
+  transactions: number;
   needs_category: number;
   categories: CategoryTotal[];
   merchants: { merchant: string; spending_paise: number; count: number }[];
   running: (number | null)[];
   running_previous: (number | null)[];
+  /** Accounts whose records stop before the month does, or before today. */
+  behind: { account: string; known_until: string }[];
 }
 
 export interface Recurring {
@@ -189,6 +194,8 @@ export interface Forecast {
   events: { date: string; merchant: string; amount_paise: number }[];
   lowest_paise: number;
   lowest_date: string;
+  /** Days from here to today are not all on record yet, so some of them are estimated. */
+  guessed_from: string | null;
 }
 
 export interface YearLine {

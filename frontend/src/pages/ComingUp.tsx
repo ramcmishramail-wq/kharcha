@@ -24,6 +24,12 @@ export function ComingUpPage() {
         </Empty>
       )}
       {forecast.data && <ForecastPanel forecast={forecast.data} />}
+      {forecast.data === null && paying.length + receiving.length > 0 && (
+        <p className="hint">
+          Seeing where your balance is heading takes a bank account with four weeks of records, the
+          last of them no more than 45 days old.
+        </p>
+      )}
       {paying.length > 0 && (
         <p className="lede regular">
           Regular payments cost about {roundRupees(yearly / 12)} a month, or {roundRupees(yearly)} a
@@ -65,7 +71,10 @@ function ForecastPanel({ forecast }: { forecast: Forecast }) {
       <p className="hint">
         An estimate for all accounts together. Regular payments fall on their due dates, and
         everything else is spread at {roundRupees(Math.abs(forecast.daily_paise))} a day{" "}
-        {forecast.daily_paise > 0 ? "coming in" : "going out"}, the average of the last 90 days.
+        {forecast.daily_paise > 0 ? "coming in" : "going out"}, the average of the last 90 days
+        {forecast.guessed_from
+          ? ` on record. Not every day since ${dayName(forecast.guessed_from)} is on record yet, so those are estimated too.`
+          : "."}
       </p>
     </section>
   );
