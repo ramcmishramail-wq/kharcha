@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
-_CURRENCY = re.compile(r"(₹|\bRS\.?|\bINR\b)", re.IGNORECASE)
-_SIDE = re.compile(r"\(?\b(DR|CR|DEBIT|CREDIT)\b\.?\)?", re.IGNORECASE)
+# Banks print "Rs1200", "500.00Cr" and "500.00 D", so a digit may touch these but a letter may not.
+_CURRENCY = re.compile(r"₹|(?<![A-Z])(RS\.?|INR)(?![A-Z])", re.IGNORECASE)
+_SIDE = re.compile(r"\(?(?<![A-Z])(DR|CR|DEBIT|CREDIT|D|C)(?![A-Z])\.?\)?", re.IGNORECASE)
 _NUMBER = re.compile(r"\d[\d,]*(\.\d+)?|\.\d+")
 _BLANK = {"", "-", "--", "NA", "N/A", "NIL"}
 

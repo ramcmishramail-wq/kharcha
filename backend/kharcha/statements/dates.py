@@ -7,13 +7,16 @@ whole file usually can, so the format is chosen once per file and never per row.
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
+
+DateOrder = Literal["day", "month"]
 
 DAY_FIRST = (
     "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d-%m-%y", "%d.%m.%Y", "%d.%m.%y",
     "%d-%b-%Y", "%d-%b-%y", "%d %b %Y", "%d %b %y", "%d/%b/%Y", "%d %B %Y", "%d-%B-%Y",
 )  # fmt: skip
 YEAR_FIRST = ("%Y-%m-%d", "%Y/%m/%d")
-MONTH_FIRST = ("%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y")
+MONTH_FIRST = ("%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%m-%d-%y", "%b %d, %Y", "%B %d, %Y")
 FORMATS = (*DAY_FIRST, *YEAR_FIRST, *MONTH_FIRST)
 
 
@@ -32,19 +35,26 @@ def parse_date(text: str, fmt: str) -> date | None:
         parsed = datetime.strptime(_strip_time(text), fmt).date()
     except ValueError:
         return None
-    # %Y accepts "26" as the year 26, which would hide the two-digit format.
+    # A year such as 0026 or 9026 is a misprint, and would put the row where nobody looks.
     return parsed if 1970 <= parsed.year <= 2100 else None
 
 
-def choose_format(samples: list[str]) -> tuple[str, bool] | None:
-    """Pick the format that reads the most samples, earlier formats winning ties.
+def order_of(fmt: str) -> DateOrder | None:
+    """What comes first in the format. None for dates that start with the year."""
+    return "day" if fmt in DAY_FIRST else "month" if fmt in MONTH_FIRST else None
 
-    The second value says whether the choice was a guess: another format, with day and month
-    swapped, would have read every sample as well.
+
+def choose_format(samples: list[str], order: DateOrder | None = None) -> tuple[str, bool] | None:
+    """Pick the format that reads the most samples.
+
+    The second value says whether the samples fit just as well with day and month exchanged. Then
+    ``order`` decides, and without it the day comes first, as it does on statements in India.
     """
     scores = {fmt: sum(parse_date(s, fmt) is not None for s in samples) for fmt in FORMATS}
-    best = max(FORMATS, key=lambda fmt: scores[fmt])
-    if scores[best] == 0:
+    most = max(scores.values())
+    if most == 0:
         return None
-    swapped = [f for f in MONTH_FIRST if scores[f] == scores[best]]
-    return best, best in DAY_FIRST and bool(swapped)
+    tied = [fmt for fmt in FORMATS if scores[fmt] == most]
+    wanted = [fmt for fmt in tied if order_of(fmt) == order]
+    either = {"day", "month"} <= {order_of(fmt) for fmt in tied}
+    return (wanted or tied)[0], either

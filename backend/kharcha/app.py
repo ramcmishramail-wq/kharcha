@@ -18,7 +18,7 @@ from kharcha.config import Settings
 from kharcha.db import make_engine, migrate, session_factory
 from kharcha.defaults import add_defaults
 from kharcha.services.ledger import Invalid, NotFound
-from kharcha.statements import StatementError
+from kharcha.statements import PasswordNeeded, StatementError
 
 STATIC = Path(__file__).parent / "static"
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -71,6 +71,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(NotFound)
     async def not_found(_: Request, exc: NotFound) -> JSONResponse:
         return _problem(404, f"That {exc} no longer exists.")
+
+    @app.exception_handler(PasswordNeeded)
+    async def locked(_: Request, exc: PasswordNeeded) -> JSONResponse:
+        return _problem(423, str(exc))
 
     @app.exception_handler(Invalid)
     @app.exception_handler(StatementError)

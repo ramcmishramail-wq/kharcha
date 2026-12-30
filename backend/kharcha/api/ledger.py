@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 from collections.abc import Sequence
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -13,6 +11,7 @@ from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from kharcha.api.deps import Db, Month, get_or_404, name_is_free
+from kharcha.api.downloads import csv_response, safe_cell
 from kharcha.api.schemas import (
     AccountIn,
     AccountOut,
@@ -42,6 +41,7 @@ from kharcha.services.ledger import (
     recategorise,
     split_transaction,
 )
+from kharcha.services.reconcile import check_accounts
 from kharcha.services.reports import account_balances
 from kharcha.services.transfers import release_orphans
 
@@ -57,7 +57,8 @@ def _account_out(session: Session, account_id: int) -> dict[str, Any]:
 
 @router.get("/accounts", response_model=list[AccountOut])
 def list_accounts(db: Db) -> Any:
-    return account_balances(db)
+    checks = check_accounts(db)
+    return [{**row, "check": checks.get(row["id"])} for row in account_balances(db)]
 
 
 @router.post("/accounts", response_model=AccountOut, status_code=201)
@@ -240,11 +241,6 @@ def list_transactions(
     )
 
 
-def _safe_cell(text: str) -> str:
-    """Stop a spreadsheet from running a narration that happens to look like a formula."""
-    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
-
 @router.get("/transactions/export")
 def export_transactions(
     db: Db,
@@ -257,32 +253,25 @@ def export_transactions(
     end: date | None = None,
 ) -> Response:
     where = _filters(q, account_id, category, source, month, start, end)
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(["Date", "Account", "Description", "Merchant", "Category", "Amount", "Note"])
+    rows = [["Date", "Account", "Description", "Merchant", "Category", "Amount", "Note"]]
     query = select(Transaction).where(*where).order_by(Transaction.date, Transaction.id)
     for item in db.scalars(query):
         name = item.category.name if item.category else ""
         # One row per part of a split, so that totals per category still come out right.
         parts = [(p.category.name, p.amount_paise) for p in item.splits]
         for category_name, paise in parts or [(name, item.amount_paise)]:
-            writer.writerow(
+            rows.append(
                 [
                     item.date.isoformat(),
-                    _safe_cell(item.account.name),
-                    _safe_cell(item.description),
-                    _safe_cell(item.merchant),
-                    _safe_cell(category_name),
+                    safe_cell(item.account.name),
+                    safe_cell(item.description),
+                    safe_cell(item.merchant),
+                    safe_cell(category_name),
                     to_plain(paise),
-                    _safe_cell(item.note),
+                    safe_cell(item.note),
                 ]
             )
-    return Response(
-        # The byte order mark is what makes Excel read the file as UTF-8.
-        "\ufeff" + buffer.getvalue(),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="transactions.csv"'},
-    )
+    return csv_response(rows, "transactions.csv")
 
 
 @router.post("/transactions", status_code=201)

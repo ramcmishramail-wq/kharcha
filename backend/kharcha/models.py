@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from typing import Literal
 
 from sqlalchemy import (
     CheckConstraint,
@@ -15,6 +16,8 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+LAYOUT_LENGTH = 300
 
 
 def _now() -> datetime:
@@ -74,6 +77,8 @@ class Rule(Base):
 
 
 class ImportBatch(Base):
+    """``layout`` names the kind of file. The two columns after it say how it had to be read."""
+
     __tablename__ = "imports"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -83,6 +88,9 @@ class ImportBatch(Base):
     added: Mapped[int] = mapped_column(default=0)
     duplicates: Mapped[int] = mapped_column(default=0)
     unreadable: Mapped[int] = mapped_column(default=0)
+    layout: Mapped[str] = mapped_column(String(LAYOUT_LENGTH), default="")
+    date_order: Mapped[Literal["day", "month"] | None] = mapped_column(String(5))
+    swapped: Mapped[bool] = mapped_column(default=False)
 
 
 class Transaction(Base):

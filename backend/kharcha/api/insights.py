@@ -5,10 +5,21 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Form, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    Form,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from sqlalchemy import func, select
 
 from kharcha.api.deps import Db, Month
+from kharcha.api.downloads import csv_response, safe_cell
 from kharcha.api.schemas import (
     BudgetIn,
     BudgetOut,
@@ -21,12 +32,29 @@ from kharcha.api.schemas import (
     PreviewRowOut,
     RecurringOut,
     UnreadableOut,
+    YearOut,
 )
 from kharcha.models import ImportBatch, Transaction
+from kharcha.money import to_plain
 from kharcha.months import first_day, last_day, shift
 from kharcha.services import budgets, importer, recurring, reports
+from kharcha.statements import DateOrder
 
 router = APIRouter()
+
+# Used to open the file and then forgotten. It is never stored or logged.
+Password = Annotated[str | None, Form(max_length=200)]
+
+
+def _reading(
+    password: Password = None,
+    order: Annotated[DateOrder | None, Form()] = None,
+    swap: Annotated[bool | None, Form()] = None,
+) -> importer.Reading:
+    return importer.Reading(password, order, swap)
+
+
+Reading = Annotated[importer.Reading, Depends(_reading)]
 
 
 def _read_upload(request: Request, file: UploadFile) -> bytes:
@@ -44,22 +72,29 @@ def list_imports(db: Db) -> Any:
 
 @router.post("/imports/preview")
 def preview(
-    request: Request, account_id: Annotated[int, Form()], file: UploadFile, db: Db
+    request: Request,
+    account_id: Annotated[int, Form()],
+    file: UploadFile,
+    db: Db,
+    reading: Reading,
 ) -> PreviewOut:
-    result = importer.preview_import(db, account_id, _read_upload(request, file))
+    result = importer.preview_import(db, account_id, _read_upload(request, file), reading)
     check = result.statement.balance_check
     return PreviewOut(
         columns=result.statement.columns,
         date_format=result.statement.date_format,
-        date_is_guess=result.statement.date_is_guess,
+        date_order=result.statement.date_order,
+        either_order=result.statement.either_order,
+        date_is_guess=result.date_is_guess,
+        swapped=result.statement.swapped,
         new=len(result.new_rows),
         duplicates=len(result.rows) - len(result.new_rows),
         balances_checked=check.checked if check else 0,
-        balance_breaks=check.broken_lines if check else [],
+        balance_breaks=check.broken_places if check else [],
         unreadable=[UnreadableOut.model_validate(row) for row in result.statement.unreadable],
         rows=[
             PreviewRowOut(
-                line=item.row.line,
+                place=item.row.place,
                 date=item.row.date,
                 description=item.row.description,
                 merchant=item.merchant,
@@ -74,9 +109,15 @@ def preview(
 
 
 @router.post("/imports", response_model=ImportOut, status_code=201)
-def commit(request: Request, account_id: Annotated[int, Form()], file: UploadFile, db: Db) -> Any:
+def commit(
+    request: Request,
+    account_id: Annotated[int, Form()],
+    file: UploadFile,
+    db: Db,
+    reading: Reading,
+) -> Any:
     data = _read_upload(request, file)
-    return importer.commit_import(db, account_id, file.filename or "statement.csv", data)
+    return importer.commit_import(db, account_id, file.filename or "statement.csv", data, reading)
 
 
 @router.delete("/imports/{import_id}")
@@ -123,6 +164,26 @@ def overview(month: Month, db: Db) -> OverviewOut:
 @router.get("/cashflow", response_model=list[MonthTotalOut])
 def cashflow(month: Month, db: Db, months: Annotated[int, Query(ge=1, le=60)] = 12) -> Any:
     return reports.cashflow(db, month, months)
+
+
+FinancialYear = Annotated[int, Path(ge=1970, le=2098, description="The year it starts in")]
+
+
+@router.get("/years/{year}", response_model=YearOut)
+def financial_year(year: FinancialYear, db: Db) -> Any:
+    """April to March, by category."""
+    return reports.financial_year(db, year)
+
+
+@router.get("/years/{year}/export")
+def export_year(year: FinancialYear, db: Db) -> Response:
+    table = reports.financial_year(db, year)
+    rows = [["", "Category", *table.months, "Total", "Year before"]]
+    for kind, lines in (("Income", table.income), ("Spending", table.spending)):
+        for line in lines:
+            amounts = [*line.months, line.total_paise, line.previous_paise]
+            rows.append([kind, safe_cell(line.name), *map(to_plain, amounts)])
+    return csv_response(rows, f"year-{year}-{(year + 1) % 100:02d}.csv")
 
 
 @router.get("/recurring", response_model=list[RecurringOut])

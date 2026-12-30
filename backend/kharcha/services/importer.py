@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from kharcha.categorise import Choice, Line
 from kharcha.merchants import merchant_name
-from kharcha.models import Account, ImportBatch, Transaction
+from kharcha.models import LAYOUT_LENGTH, Account, ImportBatch, Transaction
 from kharcha.services.ledger import (
     Fingerprinter,
     Invalid,
@@ -18,7 +18,17 @@ from kharcha.services.ledger import (
     recategorise,
 )
 from kharcha.services.transfers import match_transfers, release_orphans
-from kharcha.statements import ParsedRow, ParsedStatement, parse_statement
+from kharcha.statements import DateOrder, ParsedRow, ParsedStatement, parse_table, read_table
+from kharcha.statements.layout import signature
+
+
+@dataclass(frozen=True)
+class Reading:
+    """How to open the file, and the person's corrections. None means the same as last time."""
+
+    password: str | None = field(default=None, repr=False)
+    order: DateOrder | None = None
+    swap: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -34,6 +44,7 @@ class PreviewRow:
 class Preview:
     account: Account
     statement: ParsedStatement
+    date_is_guess: bool
     rows: list[PreviewRow]
 
     @property
@@ -41,12 +52,40 @@ class Preview:
         return [row for row in self.rows if not row.duplicate]
 
 
-def preview_import(session: Session, account_id: int, data: bytes) -> Preview:
+def _read(
+    session: Session, account: Account, data: bytes, reading: Reading
+) -> tuple[ParsedStatement, bool]:
+    """Read the file the way the last one like it was read, unless told otherwise.
+
+    The second value says whether the order of day and month is settled. A bank that writes the
+    month first does so every time, so a correction made once should not have to be made again.
+    """
+    table = read_table(data, reading.password)
+    last = session.scalar(
+        select(ImportBatch)
+        .where(
+            ImportBatch.account_id == account.id,
+            ImportBatch.layout == signature(table.header)[:LAYOUT_LENGTH],
+        )
+        .order_by(ImportBatch.id.desc())
+        .limit(1)
+    )
+    order, swap = reading.order, reading.swap
+    if last is not None:
+        order = order or last.date_order
+        swap = last.swapped if swap is None else swap
+    statement = parse_table(table, card=account.kind == "card", order=order, swap=bool(swap))
+    return statement, order is not None or not statement.either_order
+
+
+def preview_import(
+    session: Session, account_id: int, data: bytes, reading: Reading = Reading()
+) -> Preview:
     """Read a statement and say what importing it would do. Changes nothing."""
     account = session.get(Account, account_id)
     if account is None:
         raise NotFound("account")
-    statement = parse_statement(data, card=account.kind == "card")
+    statement, settled = _read(session, account, data, reading)
     known = set(
         session.scalars(select(Transaction.fingerprint).where(Transaction.account_id == account_id))
     )
@@ -58,11 +97,13 @@ def preview_import(session: Session, account_id: int, data: bytes) -> Preview:
         mark = prints.next(row.date, row.amount_paise, row.description)
         choice = categoriser.choose(Line(row.description, merchant, row.amount_paise))
         rows.append(PreviewRow(row, merchant, mark, mark in known, choice))
-    return Preview(account, statement, rows)
+    return Preview(account, statement, not settled, rows)
 
 
-def commit_import(session: Session, account_id: int, filename: str, data: bytes) -> ImportBatch:
-    preview = preview_import(session, account_id, data)
+def commit_import(
+    session: Session, account_id: int, filename: str, data: bytes, reading: Reading = Reading()
+) -> ImportBatch:
+    preview = preview_import(session, account_id, data, reading)
     if not preview.new_rows:
         raise Invalid("Every transaction in this file has already been imported.")
     batch = ImportBatch(
@@ -71,6 +112,9 @@ def commit_import(session: Session, account_id: int, filename: str, data: bytes)
         added=len(preview.new_rows),
         duplicates=len(preview.rows) - len(preview.new_rows),
         unreadable=len(preview.statement.unreadable),
+        layout=preview.statement.signature[:LAYOUT_LENGTH],
+        date_order=preview.statement.date_order,
+        swapped=preview.statement.swapped,
     )
     session.add(batch)
     session.flush()

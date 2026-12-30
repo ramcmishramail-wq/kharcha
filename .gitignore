@@ -12,3 +12,4 @@ backend/kharcha/static/
 *.db-shm
 *.db-wal
 .env
+.hypothesis/

@@ -20,7 +20,7 @@ def test_debit_and_credit_columns() -> None:
     assert result.rows[1].amount_paise == -21_000_00
     assert result.rows[-1].date == date(2026, 6, 30)
     assert result.balance_check
-    assert (result.balance_check.checked, result.balance_check.broken_lines) == (8, [])
+    assert (result.balance_check.checked, result.balance_check.broken_places) == (8, [])
 
 
 def test_summary_below_the_table_is_reported_not_imported() -> None:
@@ -32,7 +32,7 @@ def test_newest_first_is_turned_round_and_wrapped_text_is_joined() -> None:
     result = read("savings-tab-newest-first.tsv")
     assert [row.date.day for row in result.rows] == [3, 8, 12]
     assert result.rows[1].description.endswith("KORAMANGALA PUMP")
-    assert result.balance_check and result.balance_check.broken_lines == []
+    assert result.balance_check and result.balance_check.broken_places == []
     assert result.unreadable == []
 
 
@@ -43,13 +43,13 @@ def test_card_purchases_are_negative_and_marked_credits_positive() -> None:
 
 def test_problems_are_listed_with_line_numbers() -> None:
     result = read("messy.csv")
-    assert [(row.line, row.reason.split(":")[0]) for row in result.unreadable] == [
-        (4, "date does not match the rest"),
-        (5, "no amount"),
+    assert [(row.place, row.reason.split(":")[0]) for row in result.unreadable] == [
+        ("line 4", "date does not match the rest"),
+        ("line 5", "no amount"),
     ]
     assert result.balance_check
     # Line 6 follows the unreadable rows, so its balance cannot follow from line 3 either.
-    assert result.balance_check.broken_lines == [6, 7]
+    assert result.balance_check.broken_places == ["line 6", "line 7"]
 
 
 def test_signed_amounts_and_a_marker_column() -> None:
@@ -80,8 +80,10 @@ def test_both_sides_filled_is_not_guessed() -> None:
 @pytest.mark.parametrize(
     ("data", "message"),
     [
-        (b"PK\x03\x04rest", "Excel"),
-        (b"%PDF-1.7", "PDF"),
+        (b"PK\x03\x04rest", "Excel file is damaged"),
+        (b"\xd0\xcf\x11\xe0rest", "Excel file is damaged"),
+        (b"%PDF-1.7", "PDF is damaged"),
+        (b"\xd0\xcf\x11\xe0" + "EncryptedPackage".encode("utf-16-le"), "locked"),
         (b"", "No transaction table"),
         (b"a,b,c\n1,2,3\n", "No transaction table"),
         (b"Date,Description,Amount\nsoon,TEA,20\n", "no row in it has a date"),

@@ -61,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
         except Invalid as exc:
             print(exc, file=sys.stderr)
             return 1
-        app.state.engine.dispose()
+        finally:
+            app.state.engine.dispose()
         print(f"Demo data written to {settings.database}")
         return 0
     uvicorn.run(app, host=args.host, port=args.port)

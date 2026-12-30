@@ -14,6 +14,7 @@ _CHANNELS = {
     "IB", "MB", "BIL", "BILLPAY", "INB", "MMT", "ECOM", "PCD", "SI", "TPT", "CMS", "EMI", "INF",
     "PUR", "DEBIT", "CARD", "DR", "CR", "D", "C", "P2A", "P2M", "PAY", "PAYMENT", "ONLINE",
     "TRANSFER", "TO", "BY", "FROM", "TXN", "REF", "NO", "VIA", "COLLECT", "MANDATE", "INR",
+    "VIN", "IIN", "VSI", "ONL", "NFS",
 }  # fmt: skip
 _IFSC = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
 _NOISE_WORD = re.compile(r"^(?=.*\d)[A-Z0-9]{5,}$|^[X*]+\d*$|^\d+$|^\d+X+\d+$")
@@ -30,7 +31,7 @@ def _clean_field(field: str) -> str:
     words = [w for w in words if not _NOISE_WORD.match(w)]
     while words and words[0] in _CHANNELS:
         words.pop(0)
-    while len(words) > 1 and words[-1] in _SUFFIXES | _CHANNELS:
+    while len(words) > 1 and words[-1] in _SUFFIXES | _CHANNELS and words[-2] != "OF":
         words.pop()
     return " ".join(words) if any(len(w) > 1 for w in words) else ""
 
@@ -51,7 +52,10 @@ def merchant_name(description: str) -> str:
 
 
 def _title(name: str) -> str:
-    return " ".join(w if len(w) <= 2 or "&" in w else w.capitalize() for w in name.split())
+    return " ".join(
+        "of" if w == "OF" else w if len(w) <= 2 or "&" in w else w.capitalize()
+        for w in name.split()
+    )
 
 
 def words_of(description: str) -> set[str]:

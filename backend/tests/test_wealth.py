@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -157,10 +158,10 @@ def test_backup_copies_everything(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert main(["backup", target, "--db", source]) == 1
     main(["demo", "--db", source])
     assert main(["backup", target, "--db", source]) == 0
-    counts = [
-        sqlite3.connect(path).execute("select count(*) from transactions").fetchone()
-        for path in (source, target)
-    ]
+    counts = []
+    for path in (source, target):
+        with closing(sqlite3.connect(path)) as database:
+            counts.append(database.execute("select count(*) from transactions").fetchone())
     assert counts[0] == counts[1] and counts[0][0] > 400
     assert main(["backup", target, "--db", source]) == 1
     assert "already exists" in capsys.readouterr().err

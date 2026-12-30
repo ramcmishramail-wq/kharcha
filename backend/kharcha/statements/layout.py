@@ -56,6 +56,11 @@ def _key(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.lower())
 
 
+def signature(header: list[str]) -> str:
+    """The same for every file one bank makes of one kind, whatever month it covers."""
+    return "|".join(_key(cell) for cell in header)
+
+
 def _match_header(row: list[str]) -> dict[str, int] | None:
     keys = [_key(cell) for cell in row]
     columns: dict[str, int] = {}

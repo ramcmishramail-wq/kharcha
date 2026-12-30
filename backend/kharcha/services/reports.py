@@ -184,6 +184,51 @@ def running_spend(session: Session, month: str, today: date) -> list[int | None]
     return series
 
 
+@dataclass(frozen=True)
+class YearLine:
+    category_id: int | None
+    name: str
+    months: list[int]
+    total_paise: int
+    previous_paise: int
+
+
+@dataclass(frozen=True)
+class YearTable:
+    months: list[str]
+    income: list[YearLine]
+    spending: list[YearLine]
+
+
+def financial_year(session: Session, year: int) -> YearTable:
+    """April of ``year`` to the March after it, by category, with the year before for comparison."""
+    start = f"{year:04d}-04"
+    months = list(month_range(start, shift(start, 11)))
+    before = shift(start, -12)
+    names = {c.id: c.name for c in session.scalars(select(Category))}
+
+    def lines(amount: ColumnElement[int], which: ColumnElement[bool]) -> list[YearLine]:
+        rows = session.execute(
+            select(_p.c.category_id, _month, amount)
+            .outerjoin(Category, _p.c.category_id == Category.id)
+            .where(which, _between(first_day(before), last_day(months[-1])))
+            .group_by(_p.c.category_id, _month)
+        )
+        found: dict[int | None, dict[str, int]] = defaultdict(dict)
+        for category_id, month, paise in rows:
+            found[category_id][month] = paise
+        result = []
+        for category_id, by_month in found.items():
+            values = [by_month.get(month, 0) for month in months]
+            earlier = sum(paise for month, paise in by_month.items() if month < start)
+            name = names[category_id] if category_id is not None else "Uncategorised"
+            if any(values) or earlier:
+                result.append(YearLine(category_id, name, values, sum(values), earlier))
+        return sorted(result, key=lambda line: (-line.total_paise, line.name))
+
+    return YearTable(months, lines(_earned, IS_INCOME), lines(_spent, IS_SPENDING))
+
+
 def account_balances(session: Session) -> list[dict[str, Any]]:
     """Balance per account: the opening figure plus everything recorded since."""
     rows = session.execute(

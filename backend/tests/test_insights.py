@@ -12,7 +12,7 @@ from kharcha.models import Account, Category, Transaction
 from kharcha.services.budgets import budget_status, set_budget
 from kharcha.services.ledger import Invalid
 from kharcha.services.recurring import find_recurring
-from kharcha.services.reports import by_category, cashflow, running_spend
+from kharcha.services.reports import by_category, cashflow, financial_year, running_spend
 
 
 class Book:
@@ -80,6 +80,24 @@ def test_usual_amount_ignores_months_before_records_began(book: Book) -> None:
     book.add("2026-03-10", -300, "Fees")
     [fees] = by_category(book.session, "2026-03")
     assert (fees.spending_paise, fees.usual_paise) == (30000, 10000)
+
+
+def test_financial_year_runs_from_april_to_march(book: Book) -> None:
+    book.add("2025-03-31", -999, "Fees")
+    book.add("2025-04-01", -10, "Fees")
+    book.add("2026-03-31", -20, "Fees")
+    book.add("2026-04-01", -40, "Fees")
+    book.add("2026-05-01", -7, None)
+    book.add("2026-05-02", 500, "Salary")
+    book.add("2026-05-03", -300, "Transfers")
+    table = financial_year(book.session, 2026)
+    assert (table.months[0], table.months[-1], len(table.months)) == ("2026-04", "2027-03", 12)
+    assert [(x.name, x.total_paise, x.previous_paise) for x in table.spending] == [
+        ("Fees", 4000, 3000),
+        ("Uncategorised", 700, 0),
+    ]
+    [salary] = table.income
+    assert (salary.months[1], salary.total_paise) == (50_000, 50_000)
 
 
 def test_running_spend_stops_today(book: Book) -> None:
@@ -201,6 +219,11 @@ def test_endpoints(api: Api) -> None:
     overview = api.client.get("/api/overview", params={"month": "2026-01"}).json()
     assert overview["merchants"] == [{"merchant": "Swiggy", "spending_paise": 5000, "count": 1}]
     assert len(api.client.get("/api/cashflow?month=2026-01&months=6").json()) == 6
+    [line] = api.client.get("/api/years/2025").json()["spending"]
+    assert (line["name"], line["months"][9]) == ("Eating out", 5000)
+    export = api.client.get("/api/years/2025/export")
+    assert "year-2025-26.csv" in export.headers["content-disposition"]
+    assert export.text.splitlines()[1].startswith("Spending,Eating out,0.00")
     assert api.client.get("/api/recurring").json() == []
     assert api.client.get("/api/months").json()["first"] == "2026-01"
     assert api.client.get("/api/overview?month=2026-13").status_code == 422

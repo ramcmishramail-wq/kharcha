@@ -55,7 +55,21 @@ def rule_matches(rule: Rule, item: Categorisable) -> bool:
         return rule.pattern.casefold() == item.merchant.casefold()
     if rule.match == "regex":
         return re.search(rule.pattern, item.description, re.IGNORECASE) is not None
-    return rule.pattern.casefold() in item.description.casefold()
+    return contains_word(item.description, rule.pattern)
+
+
+def contains_word(text: str, pattern: str) -> bool:
+    """Whether the pattern appears at the start of a word, so JIO is not found inside AJIO.
+
+    The end is left open, because banks run words together: AMAZON should find AMAZONPAY.
+    """
+    where, wanted = text.casefold(), pattern.casefold()
+    at = where.find(wanted)
+    while at >= 0:
+        if at == 0 or not (where[at - 1].isalpha() and wanted[:1].isalpha()):
+            return True
+        at = where.find(wanted, at + 1)
+    return False
 
 
 class Learner:

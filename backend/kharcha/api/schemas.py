@@ -24,6 +24,21 @@ class AccountIn(BaseModel):
     opening_paise: Paise = 0
 
 
+class GapOut(Out):
+    kind: Literal["missing", "extra"]
+    after: date
+    before: date
+    amount_paise: int
+
+
+class CheckOut(Out):
+    as_of: date
+    stated_paise: int
+    ledger_paise: int
+    opening_paise: int
+    gaps: list[GapOut]
+
+
 class AccountOut(Out):
     id: int
     name: str
@@ -32,6 +47,7 @@ class AccountOut(Out):
     balance_paise: int
     transactions: int
     last_date: date | None
+    check: CheckOut | None = None
 
 
 class CategoryIn(BaseModel):
@@ -152,7 +168,7 @@ class BulkCategorise(BaseModel):
 
 
 class PreviewRowOut(BaseModel):
-    line: int
+    place: str
     date: date
     description: str
     merchant: str
@@ -163,7 +179,7 @@ class PreviewRowOut(BaseModel):
 
 
 class UnreadableOut(Out):
-    line: int
+    place: str
     reason: str
     text: str
 
@@ -171,11 +187,15 @@ class UnreadableOut(Out):
 class PreviewOut(BaseModel):
     columns: dict[str, str]
     date_format: str
+    date_order: Literal["day", "month"] | None
+    # Whether the dates fit both orders, and if so whether nothing but habit settled it.
+    either_order: bool
     date_is_guess: bool
+    swapped: bool
     new: int
     duplicates: int
     balances_checked: int
-    balance_breaks: list[int]
+    balance_breaks: list[str]
     unreadable: list[UnreadableOut]
     rows: list[PreviewRowOut]
 
@@ -325,3 +345,17 @@ class ForecastOut(Out):
     events: list[ForecastEventOut]
     lowest_paise: int
     lowest_date: date
+
+
+class YearLineOut(Out):
+    category_id: int | None
+    name: str
+    months: list[int]
+    total_paise: int
+    previous_paise: int
+
+
+class YearOut(Out):
+    months: list[str]
+    income: list[YearLineOut]
+    spending: list[YearLineOut]
