@@ -20,14 +20,17 @@ All the figures in these pictures are invented.
 - **Notices what is missing.** Bank balances are followed from one statement to the next. A month you
   never imported shows up as a gap, and so does something you typed in that a statement brought in
   again.
+- **Knows that a late statement is not an empty month.** Rent you have not imported yet is not called
+  stopped. Whatever is not on record is estimated from the months before, and the app says so.
 - **Needs correcting only once.** If a file has its dates or its direction the other way round, say so
   in the preview. The next file of the same kind is read the same way.
-- **Skips what it already has.** Overlapping statements are safe to import, and two identical coffees
-  on one day are still two coffees. Any import can be undone.
+- **Skips what it already has.** Overlapping statements are safe to import, even if one is a PDF and the
+  other a spreadsheet. Two identical coffees on one day are still two coffees. Any import can be
+  undone.
 - **Sorts by rule, then by example.** Your rules decide first. For the rest, a small classifier learns
   from the categories you have set, and stays silent when it recognises nothing.
 - **Does not count card bills twice.** A payment that leaves the bank and arrives on the card is
-  matched and left out of spending.
+  matched and left out of spending, even while one of the two statements is still to come.
 - **Budgets** with optional carry-over, and a projection for the month that does not mistake rent paid
   on the 1st for a daily habit.
 - **Looks ahead.** It finds regular payments, notices price rises, and carries your balance forward
@@ -109,7 +112,14 @@ ordinary balance.
 
 **A transaction is identified by its content and its occurrence.** Statements rarely carry a usable id,
 so the identity is a hash of the date, amount, narration and "the second one like this". This is what
-makes re-importing safe.
+makes re-importing safe. Many banks shorten the narration in one format and not in another. What the
+hash does not find is therefore looked for again by date, amount and balance. Where no balance is
+printed, the payee or some of the words have to agree.
+
+**What is not on record yet is not the same as nothing.** Statements arrive weeks late, and each
+account's on a day of its own, so every account has a last day on record. A payment that was due after
+it has not stopped. Budget projections and the forecast fill in the days since. A month in progress is
+compared with the same days of the last one, and only as far as every account is on record.
 
 **The classifier is naive Bayes over the words in the narration.** Bank codes, reference numbers and
 payment addresses are removed first. It trains only on categories set by you or your rules, never on
@@ -117,7 +127,8 @@ its own guesses, so one mistake cannot spread. Below 80% confidence it leaves th
 
 **Matching a transfer takes evidence.** Equal amounts a few days apart are common, so the two sides
 must also share a reference number or say something fitting, such as a card payment that arrives on a
-card.
+card. If the other account is not on record up to that day yet, one side is enough, provided that it
+speaks of paying a card or that the same payee was matched before.
 
 **A rule matches from the start of a word.** Otherwise JIO would claim everything bought at AJIO, and
 RENT would claim the bill from TORRENT POWER.
@@ -136,6 +147,8 @@ no report needs to know that splits exist.
   has to be saved without one first.
 - Gaps between statements are looked for in bank accounts whose statements print a balance, and not in
   cards.
+- If you never import a card's statements, its bills count as spending. Nothing else shows what the
+  card was used for.
 - There is no login. The server listens on your own computer only, and refuses requests that come
   from other websites. The Docker command above keeps it that way. Do not put it on a public address.
 - One currency, the rupee.
@@ -159,8 +172,10 @@ cd frontend && npm run dev       # terminal 2, reloads as you edit
 | Browser tests | `playwright install chromium`, then `pytest e2e` |
 
 The backend tests include statements made up at random, and Excel and PDF files damaged on purpose, both
-with [Hypothesis](https://hypothesis.readthedocs.io). `python samples/make_samples.py` writes the
-Excel and PDF samples again from the CSV one.
+with [Hypothesis](https://hypothesis.readthedocs.io). They also add up every total a second time in
+plain loops over random transactions, and check that a statement six weeks late leads to the same
+answers as a fresh one when every month is alike. `python samples/make_samples.py` writes the Excel and
+PDF samples again from the CSV one.
 
 The browser tests start a real server and go through whole tasks, such as importing a statement and
 undoing it. They also run [axe](https://github.com/dequelabs/axe-core) accessibility checks on every
