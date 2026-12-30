@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from kharcha.categorise import Choice, Line
-from kharcha.merchants import merchant_name
+from kharcha.merchants import merchant_name, words_of
 from kharcha.models import LAYOUT_LENGTH, Account, ImportBatch, Transaction
 from kharcha.services.ledger import (
     Fingerprinter,
     Invalid,
     NotFound,
     build_categoriser,
-    recategorise,
 )
-from kharcha.services.transfers import match_transfers, release_orphans
+from kharcha.services.transfers import settle
 from kharcha.statements import DateOrder, ParsedRow, ParsedStatement, parse_table, read_table
 from kharcha.statements.layout import signature
 
@@ -78,6 +79,52 @@ def _read(
     return statement, order is not None or not statement.either_order
 
 
+def _likely_same(stored: Transaction, row: ParsedRow) -> int:
+    """How well two lines with one date and amount agree on the rest. Zero means they do not.
+
+    Many banks shorten the narration in one format and not in another. Equal balances settle it,
+    and different ones rule it out. Without two balances to compare, the payee has to agree, or
+    failing that some of the words.
+    """
+    if stored.balance_paise is not None and row.balance_paise is not None:
+        return 2000 if stored.balance_paise == row.balance_paise else 0
+    if stored.merchant == merchant_name(row.description):
+        return 1000
+    return len(words_of(stored.description) & words_of(row.description))
+
+
+def _already_here(
+    session: Session, account_id: int, rows: list[ParsedRow], marks: list[str]
+) -> list[bool]:
+    """Which rows of a file are stored already.
+
+    The same content means the same transaction. What is left is compared with whatever is stored
+    under the same date and amount, best matches first. Each stored row accounts for only one row
+    of the file, so two purchases that look alike are still two.
+    """
+    stored = session.scalars(select(Transaction).where(Transaction.account_id == account_id)).all()
+    prints = {item.fingerprint for item in stored}
+    found = [mark in prints for mark in marks]
+    in_file = set(marks)
+    spare: defaultdict[tuple[date, int], list[Transaction]] = defaultdict(list)
+    for item in stored:
+        if item.fingerprint not in in_file:
+            spare[item.date, item.amount_paise].append(item)
+    pairs = [
+        (score, index, item)
+        for index, row in enumerate(rows)
+        if not found[index]
+        for item in spare.get((row.date, row.amount_paise), [])
+        if (score := _likely_same(item, row))
+    ]
+    used: set[int] = set()
+    for _, index, item in sorted(pairs, key=lambda pair: (-pair[0], pair[1], pair[2].id)):
+        if not found[index] and item.id not in used:
+            used.add(item.id)
+            found[index] = True
+    return found
+
+
 def preview_import(
     session: Session, account_id: int, data: bytes, reading: Reading = Reading()
 ) -> Preview:
@@ -86,17 +133,15 @@ def preview_import(
     if account is None:
         raise NotFound("account")
     statement, settled = _read(session, account, data, reading)
-    known = set(
-        session.scalars(select(Transaction.fingerprint).where(Transaction.account_id == account_id))
-    )
-    categoriser = build_categoriser(session)
     prints = Fingerprinter()
+    marks = [prints.next(r.date, r.amount_paise, r.description) for r in statement.rows]
+    known = _already_here(session, account_id, statement.rows, marks)
+    categoriser = build_categoriser(session)
     rows = []
-    for row in statement.rows:
+    for row, mark, duplicate in zip(statement.rows, marks, known, strict=True):
         merchant = merchant_name(row.description)
-        mark = prints.next(row.date, row.amount_paise, row.description)
         choice = categoriser.choose(Line(row.description, merchant, row.amount_paise))
-        rows.append(PreviewRow(row, merchant, mark, mark in known, choice))
+        rows.append(PreviewRow(row, merchant, mark, duplicate, choice))
     return Preview(account, statement, not settled, rows)
 
 
@@ -136,8 +181,7 @@ def commit_import(
         )
     session.flush()
     # A second pass, because rows that rules just placed teach the learner about the others.
-    recategorise(session)
-    match_transfers(session)
+    settle(session)
     return batch
 
 
@@ -152,6 +196,5 @@ def undo_import(session: Session, import_id: int) -> int:
     session.delete(batch)
     session.flush()
     session.expire_all()
-    release_orphans(session)
-    recategorise(session)
+    settle(session)
     return removed

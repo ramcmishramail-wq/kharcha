@@ -71,7 +71,7 @@ def apply_categoriser(categoriser: Categoriser, transactions: Iterable[Transacti
     for item in transactions:
         if item.category_source in ("manual", "transfer", "split"):
             continue
-        choice = categoriser.choose(item)
+        choice = categoriser.choose(Line(item.description, item.merchant, item.amount_paise))
         category = choice.category_id if choice else None
         source = choice.source if choice else "none"
         changed += item.category_id != category

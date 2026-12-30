@@ -16,11 +16,12 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from kharcha.api.deps import Db, Month
 from kharcha.api.downloads import csv_response, safe_cell
 from kharcha.api.schemas import (
+    BehindOut,
     BudgetIn,
     BudgetOut,
     CategoryTotalOut,
@@ -34,10 +35,11 @@ from kharcha.api.schemas import (
     UnreadableOut,
     YearOut,
 )
-from kharcha.models import ImportBatch, Transaction
+from kharcha.models import Account, ImportBatch, Transaction
 from kharcha.money import to_plain
 from kharcha.months import first_day, last_day, shift
 from kharcha.services import budgets, importer, recurring, reports
+from kharcha.services.records import known_from, known_until
 from kharcha.statements import DateOrder
 
 router = APIRouter()
@@ -140,24 +142,32 @@ def save_budget(category_id: int, month: Month, body: BudgetIn, db: Db) -> None:
 def overview(month: Month, db: Db) -> OverviewOut:
     today = date.today()
     previous, current = reports.cashflow(db, month, 2)
-    uncategorised = db.scalar(
-        select(func.count())
+    ends = known_until(db, today)
+    since, until = known_from(db) or today, max(ends.values(), default=today)
+    shown = min(today, last_day(month))
+    unsorted = and_(Transaction.category_id.is_(None), Transaction.category_source != "split")
+    transactions, needs_category = db.execute(
+        select(func.count(), func.count().filter(unsorted))
         .select_from(Transaction)
-        .where(
-            Transaction.category_id.is_(None),
-            Transaction.category_source != "split",
-            Transaction.date.between(first_day(month), last_day(month)),
-        )
-    )
+        .where(Transaction.date.between(first_day(month), last_day(month)))
+    ).one()
     return OverviewOut(
         month=month,
         total=MonthTotalOut.model_validate(current),
         previous=MonthTotalOut.model_validate(previous),
-        needs_category=uncategorised or 0,
-        categories=[CategoryTotalOut.model_validate(c) for c in reports.by_category(db, month)],
+        transactions=transactions,
+        needs_category=needs_category,
+        categories=[
+            CategoryTotalOut.model_validate(c) for c in reports.by_category(db, month, today)
+        ],
         merchants=[MerchantTotalOut.model_validate(m) for m in reports.top_merchants(db, month)],
-        running=reports.running_spend(db, month, today),
-        running_previous=reports.running_spend(db, shift(month, -1), today),
+        running=reports.running_spend(db, month, since, until),
+        running_previous=reports.running_spend(db, shift(month, -1), since, until),
+        behind=[
+            BehindOut(account=account.name, known_until=ends[account.id])
+            for account in db.scalars(select(Account).order_by(Account.id))
+            if account.kind != "cash" and account.id in ends and ends[account.id] < shown
+        ],
     )
 
 
@@ -189,14 +199,3 @@ def export_year(year: FinancialYear, db: Db) -> Response:
 @router.get("/recurring", response_model=list[RecurringOut])
 def list_recurring(db: Db) -> Any:
     return recurring.find_recurring(db, date.today())
-
-
-@router.get("/months")
-def months_with_data(db: Db) -> dict[str, str | None]:
-    """The first and last month on record, so the app knows how far it can page."""
-    first, last = db.execute(select(func.min(Transaction.date), func.max(Transaction.date))).one()
-    return {
-        "first": f"{first:%Y-%m}" if first else None,
-        "last": f"{last:%Y-%m}" if last else None,
-        "today": f"{date.today():%Y-%m}",
-    }

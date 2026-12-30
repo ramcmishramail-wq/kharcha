@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Protocol
 
 from kharcha.merchants import words_of
@@ -41,7 +41,21 @@ class Choice:
     confidence: float | None = None
 
 
-def rule_matches(rule: Rule, item: Categorisable) -> bool:
+@dataclass(frozen=True)
+class PlainRule:
+    match: str
+    pattern: str
+    direction: str
+    min_paise: int | None
+    max_paise: int | None
+    category_id: int
+
+
+def _plain(rule: Rule) -> PlainRule:
+    return PlainRule(**{f.name: getattr(rule, f.name) for f in fields(PlainRule)})
+
+
+def rule_matches(rule: Rule | PlainRule, item: Categorisable) -> bool:
     if rule.direction == "out" and item.amount_paise >= 0:
         return False
     if rule.direction == "in" and item.amount_paise <= 0:
@@ -120,7 +134,9 @@ class Learner:
 
 class Categoriser:
     def __init__(self, rules: Sequence[Rule], learner: Learner) -> None:
-        self._rules = sorted(rules, key=lambda rule: (rule.position, rule.id))
+        ordered = sorted(rules, key=lambda rule: (rule.position, rule.id))
+        # Reading a database object is slow, and this happens for every rule on every transaction.
+        self._rules = [_plain(rule) for rule in ordered]
         self._learner = learner
 
     def choose(self, item: Categorisable) -> Choice | None:

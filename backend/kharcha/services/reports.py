@@ -1,7 +1,8 @@
 """Totals, trends and comparisons.
 
 Spending is money out in expense categories less refunds back into them. Transfers count as
-neither spending nor income. A row with no category counts by the direction of the money.
+neither spending nor income. A row with no category counts by the direction of the money, except
+that money arriving on a card is never income. It is the bill being paid, or a refund.
 
 Queries read ``postings`` rather than the transactions table, so that a split transaction counts
 under each of its categories.
@@ -14,15 +15,17 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, case, func, or_, select, union_all
+from sqlalchemy import ColumnElement, and_, case, func, not_, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from kharcha.models import Account, Category, Split, Transaction
 from kharcha.months import first_day, last_day, month_range, shift
+from kharcha.services.records import recorded_in_full
 
 postings = union_all(
     select(
         Transaction.id,
+        Transaction.account_id,
         Transaction.date,
         Transaction.merchant,
         Transaction.category_id,
@@ -30,6 +33,7 @@ postings = union_all(
     ).where(Transaction.category_source != "split"),
     select(
         Transaction.id,
+        Transaction.account_id,
         Transaction.date,
         Transaction.merchant,
         Split.category_id,
@@ -44,9 +48,10 @@ IS_SPENDING: ColumnElement[bool] = or_(
     Category.kind == "expense",
     and_(_p.c.category_id.is_(None), _p.c.amount_paise < 0),
 )
+_ON_CARD = _p.c.account_id.in_(select(Account.id).where(Account.kind == "card"))
 IS_INCOME: ColumnElement[bool] = or_(
     Category.kind == "income",
-    and_(_p.c.category_id.is_(None), _p.c.amount_paise > 0),
+    and_(_p.c.category_id.is_(None), _p.c.amount_paise > 0, not_(_ON_CARD)),
 )
 _spent = func.coalesce(func.sum(case((IS_SPENDING, -_p.c.amount_paise), else_=0)), 0)
 _earned = func.coalesce(func.sum(case((IS_INCOME, _p.c.amount_paise), else_=0)), 0)
@@ -114,22 +119,19 @@ def spending_by_category_month(
     return result
 
 
-def _first_month(session: Session) -> str | None:
+def first_month(session: Session) -> str | None:
     earliest = session.scalar(select(func.min(Transaction.date)))
     return f"{earliest:%Y-%m}" if earliest else None
 
 
-def by_category(session: Session, month: str, history: int = 3) -> list[CategoryTotal]:
-    """Spending per category, with the average of the months before it for comparison."""
-    first = _first_month(session)
-    past = [
-        m for m in month_range(shift(month, -history), shift(month, -1)) if first and m >= first
-    ]
+def by_category(session: Session, month: str, today: date, history: int = 3) -> list[CategoryTotal]:
+    """Spending per category, with the average of the full months before it for comparison."""
+    past = recorded_in_full(session, shift(month, -1), history, today)
     totals = spending_by_category_month(session, past[0] if past else month, month)
     counts: dict[int | None, int] = {
         category_id: count
         for category_id, count in session.execute(
-            select(_p.c.category_id, func.count())
+            select(_p.c.category_id, func.count(_p.c.id.distinct()))
             .outerjoin(Category, _p.c.category_id == Category.id)
             .where(IS_SPENDING, _between(first_day(month), last_day(month)))
             .group_by(_p.c.category_id)
@@ -163,8 +165,8 @@ def top_merchants(session: Session, month: str, limit: int = 8) -> list[Merchant
     return [MerchantTotal(*row) for row in rows]
 
 
-def running_spend(session: Session, month: str, today: date) -> list[int | None]:
-    """Spending so far on each day of the month. Days still to come are ``None``."""
+def running_spend(session: Session, month: str, since: date, until: date) -> list[int | None]:
+    """Spending so far on each day of the month. Days outside the records are ``None``."""
     end = last_day(month)
     daily: dict[date, int] = {
         day: spent
@@ -180,7 +182,7 @@ def running_spend(session: Session, month: str, today: date) -> list[int | None]
     for number in range(1, end.day + 1):
         day = end.replace(day=number)
         total += daily.get(day, 0)
-        series.append(total if day <= today else None)
+        series.append(total if since <= day <= until else None)
     return series
 
 

@@ -14,8 +14,10 @@ from kharcha.models import Account, Goal, GoalEntry, Holding, Transaction, Valua
 from kharcha.services.wealth import forecast, goal_status, net_worth, usual_left_over
 
 
-def account(session: Session, name: str, opening: int, *moves: tuple[str, int]) -> None:
-    row = Account(name=name, kind="bank", opening_paise=opening)
+def account(
+    session: Session, name: str, opening: int, *moves: tuple[str, int], kind: str = "bank"
+) -> None:
+    row = Account(name=name, kind=kind, opening_paise=opening)
     session.add(row)
     session.flush()
     for index, (day, paise) in enumerate(moves):
@@ -58,9 +60,13 @@ TODAY = date(2026, 1, 15)
 @pytest.mark.parametrize(
     ("due", "saved", "state", "months", "monthly"),
     [
-        (date(2026, 4, 1), 100_00, "saving", 3, 300_00),
+        # Today and the 15th of the next two months.
+        (date(2026, 4, 1), 0, "saving", 3, 334_00),
+        # The same with today's payment made, so two are left.
+        (date(2026, 4, 1), 100_00, "saving", 2, 450_00),
+        (date(2026, 4, 15), 100_00, "saving", 3, 300_00),
         (date(2026, 1, 31), 0, "saving", 1, 1000_00),
-        (date(2026, 8, 1), 0, "saving", 7, 143_00),
+        (date(2026, 1, 31), 100_00, "saving", 1, 900_00),
         (None, 100_00, "open", None, None),
         (date(2026, 1, 14), 0, "late", None, None),
         (date(2026, 1, 14), 1000_00, "reached", None, None),
@@ -77,8 +83,27 @@ def test_goal_status(
 
 def test_usual_left_over_skips_months_without_records(session: Session) -> None:
     assert usual_left_over(session, TODAY) is None
-    account(session, "Bank", 0, ("2025-12-10", 500), ("2025-12-11", -200), ("2026-01-02", -9))
+    account(session, "Bank", 0, ("2025-12-02", 500), ("2025-12-29", -200), ("2026-01-02", -9))
     assert usual_left_over(session, TODAY) == 300
+
+
+def test_usual_left_over_skips_half_a_month(session: Session) -> None:
+    """A month whose salary is on record and whose spending is not would look like a fortune."""
+    moves = [(f"2025-{month}-{day}", paise) for month in ("10", "11") for day, paise in
+             (("01", 500), ("15", -200), ("29", -200))]  # fmt: skip
+    account(session, "Bank", 0, *moves, ("2025-12-01", 500), ("2025-12-10", -50))
+    assert usual_left_over(session, TODAY) == 100
+
+
+def test_a_card_alone_says_nothing_about_income_or_a_balance(session: Session) -> None:
+    spent = [(f"2025-{month}-{day}", -100) for month in ("10", "11", "12") for day in ("01", "30")]
+    account(session, "Card", 0, *spent, kind="card")
+    assert usual_left_over(session, TODAY) is None
+    assert forecast(session, TODAY, 30) is None
+    # With what came in at the bank on the same days, both have an answer.
+    account(session, "Bank", 0, *((day, 300) for day, _ in spent))
+    assert usual_left_over(session, TODAY) == 400
+    assert forecast(session, TODAY, 30)
 
 
 def test_forecast(session: Session) -> None:
@@ -98,7 +123,7 @@ def test_forecast(session: Session) -> None:
         add(date(2026, month, 7), "Employer", 50_000)
     today = date(2026, 3, 15)
     span = (today - start).days + 1
-    add(date(2026, 2, 11), "Shoes", -100 * span)
+    add(date(2026, 3, 13), "Shoes", -100 * span)
     session.flush()
 
     result = forecast(session, today, 30)
@@ -112,6 +137,7 @@ def test_forecast(session: Session) -> None:
     assert result.balances[-1] == result.start_paise - 30 * 100 + 20_000
     assert result.lowest_date == date(2026, 4, 6)
     assert result.lowest_paise == result.start_paise - 22 * 100 - 30_000
+    assert result.guessed_from is None
 
 
 def test_forecast_needs_history(session: Session) -> None:

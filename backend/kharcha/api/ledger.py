@@ -43,7 +43,7 @@ from kharcha.services.ledger import (
 )
 from kharcha.services.reconcile import check_accounts
 from kharcha.services.reports import account_balances
-from kharcha.services.transfers import release_orphans
+from kharcha.services.transfers import settle
 
 router = APIRouter()
 
@@ -77,6 +77,7 @@ def edit_account(account_id: int, body: AccountIn, db: Db) -> Any:
     account.name, account.kind = body.name, body.kind
     account.opening_paise = body.opening_paise
     db.flush()
+    settle(db)
     return _account_out(db, account_id)
 
 
@@ -86,8 +87,7 @@ def delete_account(account_id: int, db: Db) -> None:
     db.delete(get_or_404(db, Account, account_id, "account"))
     db.flush()
     db.expire_all()
-    release_orphans(db)
-    recategorise(db)
+    settle(db)
 
 
 # Categories
@@ -113,6 +113,7 @@ def edit_category(category_id: int, body: CategoryIn, db: Db) -> Any:
     name_is_free(db, Category, body.name, category_id)
     category.name, category.kind = body.name, body.kind
     db.flush()
+    settle(db)
     return category
 
 
@@ -134,7 +135,7 @@ def delete_category(category_id: int, db: Db) -> None:
     db.delete(category)
     db.flush()
     db.expire_all()
-    recategorise(db)
+    settle(db)
 
 
 # Transactions
@@ -153,6 +154,7 @@ def _out(item: Transaction) -> TransactionOut:
         category=item.category.name if item.category else None,
         category_source=item.category_source,
         confidence=item.confidence,
+        matched=item.transfer_peer_id is not None,
         note=item.note,
         splits=[SplitOut.model_validate(part) for part in item.splits],
     )
@@ -199,6 +201,18 @@ def _filters(
     return where
 
 
+def _amount_within(category: str | None) -> ColumnElement[int]:
+    """What a transaction adds to a total. With a category chosen, only that part of a split."""
+    if category is None or not category.isdecimal():
+        return Transaction.amount_paise.expression
+    part = (
+        select(func.sum(Split.amount_paise))
+        .where(Split.transaction_id == Transaction.id, Split.category_id == int(category))
+        .scalar_subquery()
+    )
+    return case((Transaction.category_source == "split", part), else_=Transaction.amount_paise)
+
+
 Source = Literal["none", "rule", "learned", "manual", "transfer", "split"]
 
 
@@ -222,7 +236,7 @@ def list_transactions(
         "oldest": (Transaction.date.asc(), Transaction.id.asc()),
         "largest": (func.abs(Transaction.amount_paise).desc(), Transaction.id.desc()),
     }
-    amount = Transaction.amount_paise
+    amount = _amount_within(category)
     total, money_in, money_out = db.execute(
         select(
             func.count(),
@@ -258,7 +272,11 @@ def export_transactions(
     for item in db.scalars(query):
         name = item.category.name if item.category else ""
         # One row per part of a split, so that totals per category still come out right.
-        parts = [(p.category.name, p.amount_paise) for p in item.splits]
+        parts = [
+            (part.category.name, part.amount_paise)
+            for part in item.splits
+            if category is None or str(part.category_id) == category
+        ]
         for category_name, paise in parts or [(name, item.amount_paise)]:
             rows.append(
                 [
@@ -298,8 +316,7 @@ def add_transaction(body: TransactionIn, db: Db) -> TransactionOut:
     )
     db.add(item)
     db.flush()
-    if body.category_id is None:
-        recategorise(db)
+    settle(db)
     db.refresh(item)
     return _out(item)
 
@@ -333,26 +350,36 @@ def edit_transaction(transaction_id: int, body: TransactionPatch, db: Db) -> Pat
             get_or_404(db, Category, body.category_id, "category")
         _set_category(db, item, body.category_id)
         db.flush()
-        release_orphans(db)
         if body.remember and body.category_id is not None:
-            _remember(db, item.merchant, body.category_id)
-        changed = recategorise(db)
+            _remember(db, item, body.category_id)
+        changed = settle(db)
     db.flush()
     db.refresh(item)
     return Patched(transaction=_out(item), recategorised=changed)
 
 
-def _remember(db: Session, merchant: str, category_id: int) -> None:
-    """Put a rule for this merchant first, or repoint the one that is already there."""
-    rule = db.scalar(
-        select(Rule).where(Rule.match == "merchant", func.lower(Rule.pattern) == merchant.lower())
+def _remember(db: Session, item: Transaction, category_id: int) -> None:
+    """Put a rule for this merchant first, or repoint the plain one that is already there.
+
+    Narrower rules for the merchant, such as one for large amounts, stay ahead of it. Only one that
+    covers this very transaction does not, because the person has just disagreed with it.
+    """
+    same = db.scalars(
+        select(Rule)
+        .where(Rule.match == "merchant", func.lower(Rule.pattern) == item.merchant.lower())
+        .order_by(Rule.position, Rule.id)
+    ).all()
+    plain = next(
+        (r for r in same if (r.direction, r.min_paise, r.max_paise) == ("any", None, None)), None
     )
-    if rule is None:
-        rule = Rule(match="merchant", pattern=merchant, direction="any", position=0)
-        db.add(rule)
-    rule.category_id = category_id
+    ahead = [r for r in same if r is not plain and not rule_matches(r, item)]
     first = db.scalar(select(func.min(Rule.position))) or 0
-    rule.position = first - 1
+    if plain is None:
+        plain = Rule(match="merchant", pattern=item.merchant, direction="any")
+        db.add(plain)
+    plain.category_id = category_id
+    for position, rule in enumerate([*ahead, plain], start=first - len(ahead) - 1):
+        rule.position = position
     db.flush()
 
 
@@ -363,8 +390,7 @@ def split(transaction_id: int, body: SplitIn, db: Db) -> TransactionOut:
     split_transaction(db, item, [(part.category_id, part.amount_paise) for part in body.parts])
     _unpair(db, item)
     db.flush()
-    release_orphans(db)
-    recategorise(db)
+    settle(db)
     db.refresh(item)
     return _out(item)
 
@@ -377,8 +403,7 @@ def categorise_many(body: BulkCategorise, db: Db) -> dict[str, int]:
     for item in items:
         _set_category(db, item, body.category_id)
     db.flush()
-    release_orphans(db)
-    return {"updated": len(items), "recategorised": recategorise(db)}
+    return {"updated": len(items), "recategorised": settle(db)}
 
 
 @router.delete("/transactions/{transaction_id}", status_code=204)
@@ -386,8 +411,7 @@ def delete_transaction(transaction_id: int, db: Db) -> None:
     db.delete(get_or_404(db, Transaction, transaction_id, "transaction"))
     db.flush()
     db.expire_all()
-    release_orphans(db)
-    recategorise(db)
+    settle(db)
 
 
 # Rules

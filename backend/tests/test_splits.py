@@ -92,6 +92,20 @@ def test_export_has_a_row_per_part(api: Api, bill: Any) -> None:
     ]
 
 
+def test_one_category_counts_only_its_own_parts(api: Api, bill: Any) -> None:
+    split(api, bill, ("Groceries", -700), ("Shopping", -300))
+    api.add(bill["account_id"], "2026-01-03", "BIGBASKET", -50)
+    groceries = {"category": api.categories["Groceries"]}
+    page = api.client.get("/api/transactions", params=groceries).json()
+    assert (page["total"], page["money_out_paise"], page["money_in_paise"]) == (2, 750, 0)
+    text = api.client.get("/api/transactions/export", params=groceries).content.decode("utf-8-sig")
+    rows = csv.DictReader(io.StringIO(text))
+    assert [(r["Category"], r["Amount"]) for r in rows] == [
+        ("Groceries", "-7.00"),
+        ("Groceries", "-0.50"),
+    ]
+
+
 def test_deleting_a_category_dissolves_its_splits(api: Api, bill: Any) -> None:
     split(api, bill, ("Gifts", -700), ("Shopping", -300))
     assert api.client.delete(f"/api/categories/{api.categories['Gifts']}").status_code == 204
@@ -105,4 +119,4 @@ def test_splitting_a_transfer_frees_the_other_half(api: Api) -> None:
     api.sample(card, "card-cr-suffix.csv")
     sent = next(t for t in api.rows(source="transfer") if t["amount_paise"] < 0)
     assert split(api, sent, ("Fees", -1800), ("Shopping", -340_000)).status_code == 200
-    assert api.rows(source="transfer") == []
+    assert [row["matched"] for row in api.rows(source="transfer")] == [False]

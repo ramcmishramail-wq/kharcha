@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from kharcha.models import Category, Transaction
 from kharcha.months import add_months
+from kharcha.services.records import known_until
 
 # Name, days between payments, how far a gap may stray, payments per year.
 RHYTHMS = (
@@ -23,6 +24,9 @@ RHYTHMS = (
 )
 MIN_PAYMENTS = 3
 MIN_YEARLY_PAYMENTS = 2
+# How far amounts may stray from the typical one. Two payments alone have to be nearly the same,
+# or any shop visited twice, a year apart, would pass for a subscription.
+MAX_SPREAD, MAX_SPREAD_OF_TWO = 1, 0.1
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,8 @@ class Recurring:
     next_date: date
     active: bool
     yearly_paise: int
+    # The last day on record for the account it was last paid from.
+    known_until: date
 
 
 def _rhythm(days: list[date]) -> tuple[str, int, int, int] | None:
@@ -73,7 +79,12 @@ def next_due(last: date, rhythm: str, times: int = 1) -> date:
 
 
 def find_recurring(session: Session, today: date) -> list[Recurring]:
-    """Payments to one merchant at regular intervals and for similar amounts."""
+    """Payments to one merchant at regular intervals and for similar amounts.
+
+    One counts as stopped only if the records go well past the day it was due. Where they end
+    before that day it was most likely paid, and the date after today is the next one.
+    """
+    ends = known_until(session, today)
     groups: defaultdict[tuple[str, bool], list[Transaction]] = defaultdict(list)
     rows = session.scalars(
         select(Transaction)
@@ -95,12 +106,18 @@ def find_recurring(session: Session, today: date) -> list[Recurring]:
         amounts = [item.amount_paise for item in items]
         typical = round(median(amounts))
         spread = max(abs(a - typical) for a in amounts) / abs(typical)
-        if spread > 1:
+        if spread > (MAX_SPREAD if len(items) >= MIN_PAYMENTS else MAX_SPREAD_OF_TWO):
             continue
         last = items[-1]
         varies = len(set(amounts)) > max(2, len(amounts) // 4)
         previous, changed_on = (None, None) if varies else _last_change(items)
         due = next_due(last.date, name)
+        known = ends.get(last.account_id, today)
+        active = known <= due + timedelta(days=slack * 2)
+        step = 1
+        while active and known < due < today:
+            step += 1
+            due = next_due(last.date, name, step)
         found.append(
             Recurring(
                 merchant=merchant,
@@ -114,8 +131,9 @@ def find_recurring(session: Session, today: date) -> list[Recurring]:
                 previous_paise=previous,
                 changed_on=changed_on,
                 next_date=due,
-                active=today <= due + timedelta(days=slack * 2),
+                active=active,
                 yearly_paise=(typical if varies else last.amount_paise) * per_year,
+                known_until=known,
             )
         )
     return sorted(found, key=lambda r: (not r.active, r.yearly_paise))

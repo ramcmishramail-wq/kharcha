@@ -71,6 +71,27 @@ def test_remember_makes_a_rule_and_applies_it(api: Api) -> None:
     assert {r["category"] for r in api.rows()} == {"Eating out"}
 
 
+def test_remembering_a_payee_keeps_its_special_rules(api: Api) -> None:
+    bank = api.account()
+    gifts, shopping = api.categories["Gifts"], api.categories["Shopping"]
+    amazon = {"match": "merchant", "pattern": "Amazon", "category_id": gifts}
+    api.client.post("/api/rules", json={**amazon, "min_paise": 5000_00})
+    api.client.post("/api/rules", json={**amazon, "direction": "out", "max_paise": 300_00})
+    small = api.add(bank, "2026-01-02", "AMAZON", -200_00)
+    api.add(bank, "2026-01-03", "AMAZON", -6000_00)
+    choice = {"category_id": shopping, "remember": True}
+    for _ in range(2):  # The second time finds the rule that the first one made.
+        api.client.patch(f"/api/transactions/{small['id']}", json=choice)
+        rules = [r for r in api.client.get("/api/rules").json() if r["pattern"] == "Amazon"]
+        # The rule for small amounts said otherwise about this very payment, so it now comes last.
+        assert [(r["min_paise"], r["max_paise"], r["category_id"]) for r in rules] == [
+            (5000_00, None, gifts),
+            (None, None, shopping),
+            (None, 300_00, gifts),
+        ]
+    assert [r["category"] for r in api.rows(sort="oldest")] == ["Shopping", "Gifts"]
+
+
 def test_a_manual_choice_survives_rules_and_can_be_cleared(api: Api) -> None:
     bank = api.account()
     row = api.add(bank, "2026-01-02", "SWIGGY", -5000)

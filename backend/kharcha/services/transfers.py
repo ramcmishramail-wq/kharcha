@@ -6,13 +6,17 @@ would count every purchase on the card twice.
 
 from __future__ import annotations
 
+import itertools
 import re
-from datetime import timedelta
+from collections import defaultdict
+from datetime import date, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session, aliased
 
-from kharcha.models import Category, Transaction
+from kharcha.models import Account, Category, Transaction
+from kharcha.services.ledger import recategorise
+from kharcha.services.records import known_until
 
 # A card can post a payment a day or two before the bank does, and slow transfers take longer.
 EARLIEST, LATEST = timedelta(days=-2), timedelta(days=4)
@@ -24,6 +28,13 @@ _CARD = re.compile(
     r"\b(CREDIT CARD|CC|CARDS?|BILLDESK|CRED|AUTOPAY|PAYMENT RECEIVED|THANK YOU)\b", re.IGNORECASE
 )
 _CASH = re.compile(r"\b(ATM|ATW|NWD|CASH)\b", re.IGNORECASE)
+# With only one half on record there is no equal amount to back it up, so these ask for more.
+_PAYS_CARD = re.compile(
+    r"\bCREDIT ?CARD\b|\bCC (BILL|PAYMENT)\b|\bCARD BILL\b|\bCRED\b", re.IGNORECASE
+)
+_CARD_PAID = re.compile(
+    r"^(?!.*\b(REFUND|REVERSAL)\b).*\b(PAYMENT|THANK YOU|AUTOPAY)\b", re.IGNORECASE
+)
 
 
 def _same_reference(sent: Transaction, got: Transaction) -> bool:
@@ -56,7 +67,10 @@ def transfer_category(session: Session) -> Category:
         select(Category).where(Category.kind == "transfer").order_by(Category.id)
     )
     if category is None:
-        category = Category(name="Transfers", kind="transfer")
+        taken = {name.lower() for name in session.scalars(select(Category.name))}
+        names = itertools.chain(["Transfers"], (f"Transfers {n}" for n in itertools.count(2)))
+        name = next(name for name in names if name.lower() not in taken)
+        category = Category(name=name, kind="transfer")
         session.add(category)
         session.flush()
     return category
@@ -66,13 +80,19 @@ def match_transfers(session: Session) -> int:
     """Pair opposite amounts in different accounts that are close in time.
 
     The amounts must be equal to the paisa and the narrations must back it up.
-    Rows the person categorised or split by hand are never touched. Returns the number of new pairs.
+    Rows the person categorised or split by hand are never changed. One they called a transfer can
+    still be half of a pair, or the other half would count as income when it arrives.
+    Returns the number of new pairs.
     """
     loose = session.scalars(
         select(Transaction)
+        .outerjoin(Category, Transaction.category_id == Category.id)
         .where(
             Transaction.transfer_peer_id.is_(None),
-            Transaction.category_source.not_in(("manual", "split")),
+            or_(
+                Transaction.category_source.not_in(("manual", "split")),
+                and_(Transaction.category_source == "manual", Category.kind == "transfer"),
+            ),
         )
         .order_by(Transaction.date, Transaction.id)
     ).all()
@@ -107,6 +127,8 @@ def match_transfers(session: Session) -> int:
         category = category or transfer_category(session)
         for item, peer in ((sent, got), (got, sent)):
             item.transfer_peer_id = peer.id
+            if item.category_source == "manual":
+                continue
             item.category_id = category.id
             item.category_source = "transfer"
             item.confidence = None
@@ -115,8 +137,76 @@ def match_transfers(session: Session) -> int:
     return pairs
 
 
+def waiting(session: Session, today: date) -> list[Transaction]:
+    """Rows whose other half is most likely in a statement that has not been imported yet.
+
+    The narration has to say that it is about paying a card, or the payee has to be one that has
+    turned out to be another account before. And the records of that account have to end too early.
+    """
+    ends = known_until(session, today)
+    if len(ends) < 2:
+        return []
+    kinds = {number: kind for number, kind in session.execute(select(Account.id, Account.kind))}
+    peer = aliased(Transaction)
+    before: defaultdict[tuple[int, str, bool], set[int]] = defaultdict(set)
+    for account, merchant, paise, other in session.execute(
+        select(
+            Transaction.account_id, Transaction.merchant, Transaction.amount_paise, peer.account_id
+        ).join(peer, Transaction.transfer_peer_id == peer.id)
+    ):
+        before[account, merchant, paise > 0].add(other)
+
+    def likely(item: Transaction, received: bool) -> set[int]:
+        found = set(before.get((item.account_id, item.merchant, received), ()))
+        here, there, says_so = (
+            ("card", "bank", _CARD_PAID) if received else ("bank", "card", _PAYS_CARD)
+        )
+        if kinds[item.account_id] == here and says_so.search(item.description):
+            found |= {number for number, kind in kinds.items() if kind == there}
+        return found - {item.account_id}
+
+    loose = session.scalars(
+        select(Transaction)
+        .outerjoin(Category, Transaction.category_id == Category.id)
+        .where(
+            Transaction.transfer_peer_id.is_(None),
+            Transaction.date.between(min(ends.values()) - LATEST, today),
+            or_(
+                Category.kind == "transfer",
+                Transaction.category_source.in_(("none", "learned")),
+            ),
+        )
+    )
+    found = []
+    for item in loose:
+        received = item.amount_paise > 0
+        # The last day on which the other half can still turn up.
+        until = item.date + (-EARLIEST if received else LATEST)
+        # Nobody imports a wallet, so there is no use in waiting for one.
+        if any(
+            ends.get(number, until) < until and kinds[number] != "cash"
+            for number in likely(item, received)
+        ):
+            found.append(item)
+    return found
+
+
+def _mark_halves(session: Session, today: date) -> None:
+    """Call it a transfer while only one half is on record. A card being paid is never income."""
+    paid = session.scalars(
+        select(Transaction)
+        .join(Account, Transaction.account_id == Account.id)
+        .where(Account.kind == "card", Transaction.amount_paise > 0)
+    )
+    for item in [*waiting(session, today), *(p for p in paid if _CARD_PAID.search(p.description))]:
+        if item.transfer_peer_id is None and item.category_source in ("none", "learned"):
+            item.category_id = transfer_category(session).id
+            item.category_source, item.confidence = "transfer", None
+    session.flush()
+
+
 def release_orphans(session: Session) -> None:
-    """Forget a match whose other half was deleted, so the row is categorised afresh."""
+    """Forget a transfer that has only one half, so that the row is looked at afresh."""
     orphans = session.scalars(
         select(Transaction).where(
             Transaction.category_source == "transfer", Transaction.transfer_peer_id.is_(None)
@@ -125,3 +215,17 @@ def release_orphans(session: Session) -> None:
     for item in orphans:
         item.category_id, item.category_source = None, "none"
     session.flush()
+
+
+def settle(session: Session, today: date | None = None) -> int:
+    """Put categories and pairs in order after a change. Returns how many categories changed.
+
+    Anything can leave half a pair behind or complete one, and half a pair counts as income.
+    """
+    categories = select(Transaction.id, Transaction.category_id)
+    before = {number: category for number, category in session.execute(categories)}
+    release_orphans(session)
+    recategorise(session)
+    match_transfers(session)
+    _mark_halves(session, today or date.today())
+    return sum(before[number] != category for number, category in session.execute(categories))

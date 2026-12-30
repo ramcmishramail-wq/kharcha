@@ -51,6 +51,76 @@ def test_a_third_identical_purchase_is_new(api: Api) -> None:
     assert (result["added"], result["duplicates"]) == (1, 2)
 
 
+HEAD = "Date,Narration,Debit,Credit,Balance\n"
+
+
+def test_the_same_month_in_another_format_adds_nothing(api: Api) -> None:
+    """Many banks shorten the narration in one format and not in another."""
+    bank = api.account()
+    rows = ["01/06/2026,{},20,,980", "01/06/2026,{},20,,960", "02/06/2026,{},,50,1010"]
+    names = ["UPI-CHAI POINT-chai@okbank-412345678901", "UPI-METRO-m@okbank-412345678902", "RAVI"]
+    long = HEAD + "\n".join(r.format(n) for r, n in zip(rows, names, strict=True))
+    short = HEAD + "\n".join(r.format(n[:6]) for r, n in zip(rows, names, strict=True))
+    assert api.upload(bank, long.encode()).json()["added"] == 3
+    # A payment of the same size that day has another balance, so it is another payment.
+    later = f"{short}\n02/06/2026,UPI-CH,20,,990\n"
+    batch = api.upload(bank, later.encode()).json()
+    assert (batch["added"], batch["duplicates"]) == (1, 3)
+
+
+def test_a_card_statement_worded_differently_adds_nothing(api: Api) -> None:
+    """Cards print no balance to compare, so the payee has to agree."""
+    card = api.account("Card", "card")
+    head = "Date,Details,Amount (INR)\n"
+    first = head + "01 Jun 2026,SWIGGY BANGALORE IN,450.00\n01 Jun 2026,UBER TRIP,450.00\n"
+    again = head + (
+        "01 Jun 2026,TRIP ADVISOR,450.00\n"
+        "01 Jun 2026,UBER 8005928996 TRIP 9912,450.00\n"
+        "01 Jun 2026,SWIGGY BANGALORE IND 12 PTS,450.00\n"
+        "01 Jun 2026,SWIGGY BANGALORE IND 9 PTS,450.00\n"
+        "01 Jun 2026,THIRD WAVE COFFEE,450.00\n"
+    )
+    api.upload(card, first.encode())
+    preview = api.upload(card, again.encode(), "/api/imports/preview").json()
+    # The trip agrees best with the other trip, although both have a word in common with it.
+    assert [row["duplicate"] for row in preview["rows"]] == [False, True, True, False, False]
+
+
+def test_what_was_typed_by_hand_is_recognised_on_the_statement(api: Api) -> None:
+    bank = api.account(opening=1000_00)
+    api.add(bank, "2026-06-01", "Swiggy", -450_00, "Gifts")
+    text = (
+        HEAD + "01/06/2026,UPI-SWIGGY-swiggy@okbank-412345678901,450,,550\n02/06/2026,TEA,20,,530\n"
+    )
+    assert api.upload(bank, text.encode()).json()["added"] == 1
+    assert [row["category"] for row in api.rows(q="swiggy")] == ["Gifts"]
+    [account] = api.client.get("/api/accounts").json()
+    assert (account["balance_paise"], account["check"]["gaps"]) == (530_00, [])
+
+
+def test_cash_put_in_the_wallet_by_hand_is_not_income(api: Api) -> None:
+    bank, wallet = api.account(), api.account("Wallet", "cash")
+    api.upload(bank, b"Date,Narration,Debit,Credit\n01/06/2026,ATW-4160XX-MG ROAD,2000,\n")
+    assert api.add(wallet, "2026-06-01", "From the ATM", 2000_00)["category_source"] == "transfer"
+    total = api.client.get("/api/overview?month=2026-06").json()["total"]
+    assert (total["income_paise"], total["spending_paise"]) == (0, 0)
+
+
+def test_a_bill_called_a_transfer_still_finds_its_other_half(api: Api) -> None:
+    """The card's statement comes later, and its side of the payment is no more income than ours."""
+    bank, card = api.account(), api.account("Card", "card")
+    paid = api.add(bank, "2026-01-08", "BILLPAY CREDIT CARD", -900_00, "Investments")
+    text = b"Date,Details,Amount\n09/01/2026,PAYMENT RECEIVED THANK YOU,900 Cr\n10/01/2026,TEA,20\n"
+    api.upload(card, text)
+    total = api.client.get("/api/overview?month=2026-01").json()["total"]
+    assert (total["income_paise"], total["spending_paise"]) == (0, 20_00)
+    # What the person chose is left as it was, also when the other half goes away again.
+    [batch] = api.client.get("/api/imports").json()
+    assert api.rows(account_id=bank)[0]["category"] == "Investments"
+    api.client.delete(f"/api/imports/{batch['id']}")
+    assert [(r["id"], r["category"]) for r in api.rows()] == [(paid["id"], "Investments")]
+
+
 def test_card_payment_is_matched_and_not_counted(api: Api) -> None:
     bank, card = api.account(), api.account("Card", "card")
     api.sample(bank, "savings-debit-credit.csv")
@@ -90,7 +160,8 @@ def test_calling_a_transfer_something_else_frees_both_halves(api: Api) -> None:
     api.client.patch(
         f"/api/transactions/{sent['id']}", json={"category_id": api.categories["Fees"]}
     )
-    assert api.rows(source="transfer") == []
+    [card_side] = api.rows(source="transfer")
+    assert (card_side["amount_paise"], card_side["matched"]) == (3_418_00, False)
 
 
 def test_upload_errors(api: Api) -> None:

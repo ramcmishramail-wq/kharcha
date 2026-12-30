@@ -116,6 +116,8 @@ class TransactionOut(Out):
     category: str | None
     category_source: str
     confidence: float | None
+    # Whether the other half of a transfer is on record as well.
+    matched: bool
     note: str
     splits: list[SplitOut]
 
@@ -248,15 +250,24 @@ class MerchantTotalOut(Out):
     count: int
 
 
+class BehindOut(BaseModel):
+    """An account whose records stop before the month does, or before today."""
+
+    account: str
+    known_until: date
+
+
 class OverviewOut(BaseModel):
     month: str
     total: MonthTotalOut
     previous: MonthTotalOut
+    transactions: int
     needs_category: int
     categories: list[CategoryTotalOut]
     merchants: list[MerchantTotalOut]
     running: list[int | None]
     running_previous: list[int | None]
+    behind: list[BehindOut]
 
 
 class RecurringOut(Out):
@@ -345,6 +356,7 @@ class ForecastOut(Out):
     events: list[ForecastEventOut]
     lowest_paise: int
     lowest_date: date
+    guessed_from: date | None
 
 
 class YearLineOut(Out):
