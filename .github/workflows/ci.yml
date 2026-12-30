@@ -21,8 +21,8 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: ruff check backend e2e
-      - run: ruff format --check backend e2e
+      - run: ruff check
+      - run: ruff format --check
       - run: mypy
       - run: pytest --cov=kharcha --cov-fail-under=95
 
@@ -56,10 +56,16 @@ jobs:
       - run: docker build -t kharcha .
       - name: The container answers
         run: |
-          docker run -d --name kharcha -p 8000:8000 kharcha
+          docker run -d --name kharcha -p 8000:8000 -e TZ=Asia/Kolkata kharcha
           for attempt in $(seq 20); do
             curl -fsS http://localhost:8000/api/health && exit 0
             sleep 1
           done
           docker logs kharcha
           exit 1
+      - name: It keeps Indian time and reads a PDF
+        run: |
+          test "$(docker exec kharcha date +%Z)" = IST
+          curl -fsS http://localhost:8000/api/accounts --json '{"name": "Savings"}'
+          curl -fsS http://localhost:8000/api/imports/preview -F account_id=1 \
+            -F password=sample1234 -F file=@samples/savings-locked.pdf | grep '"new":9,'
