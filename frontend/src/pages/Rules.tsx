@@ -180,6 +180,9 @@ function RuleForm({
         Text to look for
         <input name="pattern" required maxLength={200} autoFocus defaultValue={rule?.pattern} />
       </label>
+      <p className="hint">
+        Looks at the start of words, so JIO finds “JIO PREPAID” and “JIOFIBER” but not “AJIO”.
+      </p>
       <label>
         Direction
         <select name="direction" defaultValue={rule?.direction ?? "any"}>

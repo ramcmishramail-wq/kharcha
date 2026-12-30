@@ -10,8 +10,17 @@ from playwright.sync_api import Browser
 
 AXE = Path(__file__).parents[1] / "frontend" / "node_modules" / "axe-core" / "axe.min.js"
 PAGES = [
-    "", "transactions", "budgets", "coming-up", "goals", "net-worth", "import", "rules", "setup",
-]  # fmt: skip
+    "",
+    "transactions",
+    "year",
+    "budgets",
+    "coming-up",
+    "goals",
+    "net-worth",
+    "import",
+    "rules",
+    "setup",
+]
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

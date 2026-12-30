@@ -11,9 +11,11 @@ import { OverviewPage } from "./pages/Overview";
 import { RulesPage } from "./pages/Rules";
 import { SetupPage } from "./pages/Setup";
 import { TransactionsPage } from "./pages/Transactions";
+import { YearPage } from "./pages/Year";
 
 const LINKS = [
   ["/", "Overview"],
+  ["/year", "Year"],
   ["/transactions", "Transactions"],
   ["/budgets", "Budgets"],
   ["/coming-up", "Coming up"],
@@ -52,6 +54,7 @@ export function App() {
         <main id="main" tabIndex={-1}>
           <Routes>
             <Route path="/" element={<OverviewPage />} />
+            <Route path="/year" element={<YearPage />} />
             <Route path="/transactions" element={<TransactionsPage />} />
             <Route path="/budgets" element={<BudgetsPage />} />
             <Route path="/coming-up" element={<ComingUpPage />} />

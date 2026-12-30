@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { StatementCheck } from "../components/StatementCheck";
 import { ConfirmButton, Page, Problem } from "../components/ui";
 import { useData, useNotice, useSave } from "../lib/api";
 import { dayName, parseRupees, plural, rupees } from "../lib/format";
@@ -43,13 +44,14 @@ export function SetupPage() {
             </li>
           ) : (
             <li key={account.id}>
-              <span>
+              <div>
                 <strong>{account.name}</strong>
                 <small>
                   {KINDS[account.kind]}, {plural(account.transactions, "transaction")}
                   {account.last_date && `, up to ${dayName(account.last_date)}`}
                 </small>
-              </span>
+                <StatementCheck account={account} />
+              </div>
               <span className="balance">{rupees(account.balance_paise)}</span>
               <span className="actions">
                 <button type="button" className="quiet" onClick={() => setEditing(account.id)}>

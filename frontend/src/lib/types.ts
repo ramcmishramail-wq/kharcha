@@ -6,6 +6,14 @@ export interface Account {
   balance_paise: number;
   transactions: number;
   last_date: string | null;
+  /** How the balance compares with the one the bank printed. Null where none is printed. */
+  check: {
+    as_of: string;
+    stated_paise: number;
+    ledger_paise: number;
+    opening_paise: number;
+    gaps: { kind: "missing" | "extra"; after: string; before: string; amount_paise: number }[];
+  } | null;
 }
 
 export type CategoryKind = "expense" | "income" | "transfer";
@@ -58,14 +66,18 @@ export interface Rule extends RuleBody {
 export interface ImportPreview {
   columns: Record<string, string>;
   date_format: string;
+  date_order: "day" | "month" | null;
+  /** The dates fit both orders. It is a guess when no earlier file or choice settled it. */
+  either_order: boolean;
   date_is_guess: boolean;
+  swapped: boolean;
   new: number;
   duplicates: number;
   balances_checked: number;
-  balance_breaks: number[];
-  unreadable: { line: number; reason: string; text: string }[];
+  balance_breaks: string[];
+  unreadable: { place: string; reason: string; text: string }[];
   rows: {
-    line: number;
+    place: string;
     date: string;
     description: string;
     merchant: string;
@@ -177,4 +189,18 @@ export interface Forecast {
   events: { date: string; merchant: string; amount_paise: number }[];
   lowest_paise: number;
   lowest_date: string;
+}
+
+export interface YearLine {
+  category_id: number | null;
+  name: string;
+  months: number[];
+  total_paise: number;
+  previous_paise: number;
+}
+
+export interface Year {
+  months: string[];
+  income: YearLine[];
+  spending: YearLine[];
 }

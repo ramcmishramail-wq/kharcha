@@ -8,7 +8,14 @@ import {
   useState,
 } from "react";
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status = 0,
+  ) {
+    super(message);
+  }
+}
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
@@ -21,7 +28,10 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail = body && typeof body.detail === "string" ? body.detail : null;
-    throw new ApiError(detail ?? `The server could not do that (error ${response.status}).`);
+    throw new ApiError(
+      detail ?? `The server could not do that (error ${response.status}).`,
+      response.status,
+    );
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }

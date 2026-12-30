@@ -112,6 +112,7 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 16px; align-items: end; width: 100%; }
 .fields label { display: grid; gap: 4px; font-size: 0.92rem; font-weight: 500; }
 .fields input, .fields select { font-weight: 400; width: 100%; }
+.fields :is(input, select):not([type="checkbox"]) { height: 42px; }
 .fields .actions, .fields .hint, .fields h2, .fields .tick-box, .trial { grid-column: 1 / -1; }
 .fields .tick-box { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .fields .tick-box input { width: 17px; }
@@ -140,8 +141,8 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .headline dd { font-size: 1.3rem; font-weight: 600; line-height: 1.3; }
 .headline dd small { font-weight: 400; }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 48px; }
-.lines li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
-.lines li > span:last-child { font-variant-numeric: tabular-nums; }
+.lines > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.lines > li > span:last-child { font-variant-numeric: tabular-nums; }
 
 /* Charts */
 .plot { position: relative; }
@@ -208,7 +209,8 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .details { padding: 6px 0; display: grid; gap: 6px; font-size: 0.92rem; color: var(--ink-2); overflow-wrap: anywhere; }
 .details form { display: flex; flex-wrap: wrap; gap: 8px; color: var(--ink); }
 .split { display: grid !important; gap: 8px; padding: 10px 0; }
-.split > div:not(.actions) { display: flex; gap: 8px; align-items: center; }
+.split > div:not(.actions) { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.split select { flex: 0 1 176px; min-width: 0; }
 .split input, .split output { width: 120px; text-align: right; font-variant-numeric: tabular-nums; }
 .pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 20px; }
 
@@ -221,9 +223,15 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); background: var(--accent-soft); }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .checks { margin: 12px 0; display: grid; gap: 4px; }
-.checks li::before { content: "✓"; display: inline-block; width: 1.5em; color: var(--income); font-weight: 600; }
+.checks li { position: relative; padding-left: 1.5em; }
+.checks li::before { content: "✓"; position: absolute; left: 0; color: var(--income); font-weight: 600; }
 .checks li.warn::before { content: "!"; color: var(--warn); }
 .unreadable { padding: 8px 0 0; display: grid; gap: 6px; font-size: 0.92rem; }
+.place::first-letter { text-transform: uppercase; }
+.place { display: inline-block; }
+.swap { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.swap input { flex: none; }
+.accounts .checks { margin: 6px 0 0; font-size: 0.92rem; }
 .preview-rows { max-height: 460px; overflow-y: auto; margin-top: 16px; }
 .preview-rows thead { position: sticky; top: 0; background: var(--surface); }
 .duplicate { color: var(--ink-2); opacity: 0.65; }
@@ -243,6 +251,17 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .budget.over .meter { background: var(--bad-track); }
 .budget.over .meter-fill { background: var(--bad-fill); }
 
+/* Year */
+.year { font-size: 0.92rem; }
+.year td, .year th { white-space: nowrap; padding: 7px 8px; }
+.year td:not(:first-child), .year th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.year th:first-child { position: sticky; left: 0; background: var(--surface); text-align: left; color: var(--ink); font-weight: 400; font-size: inherit; border-bottom: 1px solid var(--rule); }
+.year thead th:first-child { color: var(--ink-2); font-size: 0.88rem; }
+.year .sum :is(td, th) { font-weight: 600; border-bottom-color: var(--rule-strong); }
+.year .none { color: var(--ink-2); }
+.year :is(td, th):nth-child(2) { font-weight: 600; }
+.year :is(td, th):nth-child(3) { color: var(--ink-2); border-right: 1px solid var(--rule-strong); }
+
 /* Goals and net worth */
 .goal-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .goal-form input { width: 150px; }
@@ -255,9 +274,10 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
 .rule { counter-increment: rule; display: grid; grid-template-columns: 2.2em minmax(0, 1fr) 150px auto; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
 .rule::before { content: counter(rule); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .rule strong { font-weight: 500; }
+.rule code { background: var(--surface); border: 1px solid var(--rule); }
 .rule .quiet, .lines .quiet { padding: 3px 10px; }
 .trial li { font-size: 0.9rem; color: var(--ink-2); overflow-wrap: anywhere; }
-.accounts li > span:first-child { flex: 1 1 220px; display: grid; }
+.accounts > li > div:first-child { flex: 1 1 220px; display: grid; }
 .accounts .balance { font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .category-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 24px 40px; margin-top: 16px; }
 
@@ -278,10 +298,29 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cloth); 
   .ledger:has(.check) td { padding: 0; border: 0; }
   .ledger:has(.check) .check { grid-area: 1 / 1; width: auto; }
   .ledger:has(.check) .payee { grid-area: 1 / 2; max-width: none; min-width: 0; width: auto; }
-  .ledger:has(.check) .number { grid-area: 1 / 3; }
+  .ledger:has(.check) .number { grid-area: 1 / 3; border: 0; }
   .ledger:has(.check) .category { grid-area: 2 / 2; }
   .ledger:has(.check) .date { grid-area: 2 / 3; font-size: 0.88rem; color: var(--ink-2); align-self: center; }
+  .preview-rows thead { display: none; }
+  .preview-rows .ledger, .preview-rows tbody { display: block; }
+  .preview-rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+  .preview-rows td { padding: 0; border: 0; }
+  .preview-rows .payee { grid-area: 1 / 1; max-width: none; min-width: 0; width: auto; }
+  .preview-rows .number { grid-area: 1 / 2; border: 0; }
+  .preview-rows .category { grid-area: 2 / 1; color: var(--ink-2); }
+  .preview-rows .date { grid-area: 2 / 2; font-size: 0.88rem; color: var(--ink-2); }
   .category select { width: 150px; }
+  .split input, .split output { width: 96px; }
+  .due thead { display: none; }
+  .due, .due tbody { display: block; }
+  .due tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px; border-bottom: 1px solid var(--rule); }
+  .due td { padding: 0; border: 0; }
+  .due .payee { grid-area: 1 / 1; max-width: none; min-width: 0; width: auto; }
+  .due .each { grid-area: 1 / 2; text-align: right; }
+  .due .date { grid-area: 2 / 1; font-size: 0.88rem; color: var(--ink-2); }
+  .due .date::before { content: attr(data-label) " "; }
+  .due .number { grid-area: 2 / 2; border: 0; font-size: 0.88rem; color: var(--ink-2); }
+  .due .number::after { content: " a year"; }
   .rule { grid-template-columns: 2em minmax(0, 1fr); }
   .rule > strong, .rule > .actions { grid-column: 2; }
 }

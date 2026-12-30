@@ -68,7 +68,13 @@ def page(browser: Browser) -> Iterator[Page]:
     tab = context.new_page()
     problems: list[str] = []
     tab.on("pageerror", lambda error: problems.append(str(error)))
-    tab.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+    tab.on(
+        "console",
+        # Chrome reports every refused request as an error, and 423 is how a locked file answers.
+        lambda m: (
+            problems.append(m.text) if m.type == "error" and "status of 423" not in m.text else None
+        ),
+    )
     yield tab
     context.close()
     assert problems == []

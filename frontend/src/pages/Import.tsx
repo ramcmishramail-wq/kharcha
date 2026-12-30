@@ -1,15 +1,28 @@
-import { type DragEvent, useEffect, useState } from "react";
+import { type DragEvent, type FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { StatementCheck } from "../components/StatementCheck";
 import { Amount, ConfirmButton, Page, Problem } from "../components/ui";
-import { request, useData, useNotice, useSave } from "../lib/api";
+import { ApiError, request, useData, useNotice, useSave } from "../lib/api";
 import { dayName, plural } from "../lib/format";
 import type { Account, Category, ImportBatch, ImportPreview } from "../lib/types";
 import { AccountForm } from "./Setup";
 
-const upload = (accountId: number, file: File) => {
+/** What the person says about a file that the app cannot tell, or got wrong. */
+interface Reading {
+  password: string;
+  // Null leaves it to the server, which reads the file like the last one of its kind.
+  order: "day" | "month" | null;
+  swap: boolean | null;
+}
+const AS_BEFORE: Reading = { password: "", order: null, swap: null };
+
+const upload = (accountId: number, file: File, { password, order, swap }: Reading) => {
   const body = new FormData();
   body.set("account_id", String(accountId));
   body.set("file", file);
+  if (order) body.set("order", order);
+  if (swap !== null) body.set("swap", String(swap));
+  if (password) body.set("password", password);
   return body;
 };
 
@@ -20,38 +33,65 @@ export function ImportPage() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The password goes with the file and is then forgotten, here and on the server.
+  const [reading, setReading] = useState(AS_BEFORE);
+  const [locked, setLocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
   const save = useSave();
   const say = useNotice();
 
   const chosen = accountId ?? accounts.data?.[0]?.id ?? null;
+  const account = accounts.data?.find((one) => one.id === chosen);
 
   useEffect(() => {
-    setPreview(null);
     setError(null);
-    if (!file || chosen === null) return;
+    setLocked(false);
+    if (!file || chosen === null) {
+      setPreview(null);
+      return;
+    }
+    setBusy(true);
     const controller = new AbortController();
     request<ImportPreview>("/imports/preview", {
       method: "POST",
-      body: upload(chosen, file),
+      body: upload(chosen, file, reading),
       signal: controller.signal,
     })
-      .then(setPreview)
+      .then((read) => {
+        setPreview(read);
+        setBusy(false);
+      })
       .catch((problem: Error) => {
-        if (!controller.signal.aborted) setError(problem.message);
+        if (controller.signal.aborted) return;
+        setPreview(null);
+        setBusy(false);
+        setError(problem.message);
+        setLocked(problem instanceof ApiError && problem.status === 423);
       });
     return () => controller.abort();
-  }, [file, chosen]);
+  }, [file, chosen, reading]);
+
+  const pick = (next: File | null) => {
+    setPreview(null);
+    setReading(AS_BEFORE);
+    setFile(next);
+  };
+
+  const unlock = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const password = String(new FormData(event.currentTarget).get("password"));
+    setReading({ ...reading, password });
+  };
 
   const commit = async () => {
     if (!file || chosen === null) return;
     setBusy(true);
-    const saved = await save<ImportBatch>("POST", "/imports", upload(chosen, file));
+    const saved = await save<ImportBatch>("POST", "/imports", upload(chosen, file, reading));
     setBusy(false);
     if (saved) {
       say(`${plural(saved.result.added, "transaction")} imported.`);
-      setFile(null);
+      pick(null);
     }
   };
 
@@ -59,7 +99,7 @@ export function ImportPage() {
     event.preventDefault();
     setOver(false);
     const dropped = event.dataTransfer.files[0];
-    if (dropped) setFile(dropped);
+    if (dropped) pick(dropped);
   };
 
   if (accounts.data?.length === 0) {
@@ -80,7 +120,10 @@ export function ImportPage() {
       <div className="import-start">
         <label>
           Account
-          <select value={chosen ?? ""} onChange={(e) => setAccountId(Number(e.target.value))}>
+          <select value={chosen ?? ""} onChange={(e) => {
+              setPreview(null);
+              setAccountId(Number(e.target.value));
+            }}>
             {accounts.data?.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}
@@ -99,19 +142,47 @@ export function ImportPage() {
         >
           <input
             type="file"
-            accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
+            accept=".csv,.tsv,.txt,.xls,.xlsx,.pdf"
             onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
+              pick(e.target.files?.[0] ?? null);
               // Lets the same file be chosen again after it has been fixed.
               e.target.value = "";
             }}
           />
           <strong>{file ? file.name : "Choose a statement, or drop it here"}</strong>
-          <span>CSV or tab-separated, up to 5 MB. It is read on this computer only.</span>
+          <span>CSV, Excel or PDF, up to 5 MB. It is read on this computer only.</span>
         </label>
       </div>
       <Problem message={error} />
-      {preview && <PreviewPanel preview={preview} busy={busy} onCommit={commit} />}
+      {locked && (
+        <form className="inline" onSubmit={unlock}>
+          <input
+            name="password"
+            type="password"
+            aria-label="Password for this file"
+            placeholder="Password"
+            autoComplete="off"
+            required
+            autoFocus
+          />
+          <button type="submit">Open file</button>
+        </form>
+      )}
+      {busy && !preview && (
+        <p className="hint" role="status">
+          Reading {file?.name}…
+        </p>
+      )}
+      {!file && account && <StatementCheck account={account} />}
+      {preview && (
+        <PreviewPanel
+          preview={preview}
+          reading={reading}
+          busy={busy}
+          onRead={setReading}
+          onCommit={commit}
+        />
+      )}
 
       <section className="history">
         <h2>Past imports</h2>
@@ -144,16 +215,21 @@ export function ImportPage() {
 
 function PreviewPanel({
   preview,
+  reading,
   busy,
+  onRead,
   onCommit,
 }: {
   preview: ImportPreview;
+  reading: Reading;
   busy: boolean;
+  onRead: (next: Reading) => void;
   onCommit: () => void;
 }) {
   const categories = useData<Category[]>("/categories").data ?? [];
   const names = new Map(categories.map((c) => [c.id, c.name]));
   const breaks = new Set(preview.balance_breaks);
+  const otherOrder = preview.date_order === "month" ? "day" : "month";
   const sorted = preview.rows.filter((row) => !row.duplicate && row.category_id !== null).length;
 
   return (
@@ -166,7 +242,7 @@ function PreviewPanel({
         </h2>
         {preview.new > 0 && (
           <button type="button" disabled={busy} onClick={onCommit}>
-            {busy ? "Importing…" : `Import ${plural(preview.new, "transaction")}`}
+            {busy ? "Working…" : `Import ${plural(preview.new, "transaction")}`}
           </button>
         )}
       </div>
@@ -186,15 +262,22 @@ function PreviewPanel({
         )}
         {breaks.size > 0 && (
           <li className="warn">
-            The balance does not add up at {breaks.size === 1 ? "line" : "lines"}{" "}
-            {[...breaks].slice(0, 8).join(", ")}
-            {breaks.size > 8 && " and more"}. A row may be missing or misread there.
+            The balance does not add up at {[...breaks].slice(0, 6).join("; ")}
+            {breaks.size > 6 && ` and ${breaks.size - 6} more`}. A row may be missing or misread there.
           </li>
         )}
-        {preview.date_is_guess && (
-          <li className="warn">
-            The dates could be read with the day or the month first. They are read with the day
-            first. Check them below.
+        {preview.either_order && (
+          <li className={preview.date_is_guess ? "warn" : ""}>
+            {preview.date_is_guess
+              ? `These dates fit two readings. The ${preview.date_order} is read first, so check them below.`
+              : `The dates are read with the ${preview.date_order} first.`}{" "}
+            <button
+              type="button"
+              className="link"
+              onClick={() => onRead({ ...reading, order: otherOrder })}
+            >
+              Read the {otherOrder} first
+            </button>
           </li>
         )}
       </ul>
@@ -205,13 +288,21 @@ function PreviewPanel({
           </summary>
           <ul className="unreadable">
             {preview.unreadable.map((row) => (
-              <li key={row.line}>
-                Line {row.line}: {row.reason}. <code>{row.text}</code>
+              <li key={row.place}>
+                <span className="place">{row.place}</span>: {row.reason}. <code>{row.text}</code>
               </li>
             ))}
           </ul>
         </details>
       )}
+      <label className="swap">
+        <input
+          type="checkbox"
+          checked={reading.swap ?? preview.swapped}
+          onChange={(e) => onRead({ ...reading, swap: e.target.checked })}
+        />
+        Money in and money out are the wrong way round, so swap them
+      </label>
       <div className="scroll preview-rows">
         <table className="ledger">
           <thead>
@@ -224,13 +315,13 @@ function PreviewPanel({
           </thead>
           <tbody>
             {preview.rows.map((row) => (
-              <tr key={row.line} className={row.duplicate ? "duplicate" : ""}>
+              <tr key={row.place} className={row.duplicate ? "duplicate" : ""}>
                 <td className="date">{dayName(row.date)}</td>
                 <td className="payee">
                   {row.merchant}
                   <small title={row.description}>{row.description}</small>
                 </td>
-                <td>
+                <td className="category">
                   {row.duplicate
                     ? "Already imported"
                     : row.category_id === null

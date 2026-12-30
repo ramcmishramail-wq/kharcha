@@ -77,7 +77,7 @@ function Group({ title, items }: { title: string; items: Recurring[] }) {
     <section>
       <h2>{title}</h2>
       <div className="scroll">
-        <table className="ledger">
+        <table className="ledger due">
           <thead>
             <tr>
               <th>Payee</th>
@@ -95,7 +95,7 @@ function Group({ title, items }: { title: string; items: Recurring[] }) {
                   </Link>
                   <small>{item.category ?? "No category"}</small>
                 </td>
-                <td>
+                <td className="each">
                   {item.varies && "About "}
                   {roundRupees(Math.abs(item.varies ? item.typical_paise : item.last_paise))} a{" "}
                   {PER[item.rhythm]}
@@ -107,7 +107,9 @@ function Group({ title, items }: { title: string; items: Recurring[] }) {
                     </small>
                   )}
                 </td>
-                <td className="date">{dayName(item.next_date)}</td>
+                <td className="date" data-label={title.startsWith("Seems") ? "Was due" : "Next"}>
+                  {dayName(item.next_date)}
+                </td>
                 <td className="number">{roundRupees(Math.abs(item.yearly_paise))}</td>
               </tr>
             ))}

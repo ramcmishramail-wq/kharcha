@@ -47,6 +47,8 @@ def test_overlap_is_skipped_and_an_import_can_be_undone(page: Page, site: str) -
     import_sample(page, "savings-overlap.csv", 2)
 
     newest = page.locator(".history li").first
+    # The list refreshes just after the notice appears. Until then the older import is on top.
+    expect(newest).to_contain_text("savings-overlap.csv")
     newest.get_by_role("button", name="Undo").click()
     newest.get_by_role("button", name="Remove").click()
     expect(page.locator(".history li")).to_have_count(1)
@@ -58,8 +60,56 @@ def test_a_bad_file_explains_itself(page: Page, site: str, tmp_path: Path) -> No
     first_account(page, site)
     messy = page.locator("input[type=file]")
     messy.set_input_files(SAMPLES / "messy.csv")
-    expect(page.get_by_text("The balance does not add up at lines 6, 7")).to_be_visible()
-    expect(page.get_by_text("Line 4: date does not match the rest")).to_be_visible()
+    expect(page.get_by_text("The balance does not add up at line 6; line 7")).to_be_visible()
+    expect(page.get_by_text("line 4: date does not match the rest")).to_be_visible()
+
+
+def test_a_missing_statement_is_noticed(page: Page, site: str) -> None:
+    first_account(page, site)
+    import_sample(page, "savings-debit-credit.csv", 9)
+    page.get_by_role("button", name="Start from ₹23,840.50").click()
+    expect(page.get_by_text("Matches the bank’s balance on 30 Jun 2026.")).to_be_visible()
+
+    import_sample(page, "savings-after-a-gap.csv", 3)
+    gap = page.get_by_text("₹48,260.00 came in between 30 Jun 2026 and 1 Aug 2026")
+    expect(gap).to_be_visible()
+    page.get_by_role("link", name="Accounts").click()
+    expect(gap).to_be_visible()
+
+
+def test_a_corrected_date_order_is_remembered(page: Page, site: str) -> None:
+    def choose(rows: str) -> None:
+        text = f"Date,Narration,Amount\n{rows}"
+        page.locator("input[type=file]").set_input_files(
+            {"name": "export.csv", "mimeType": "text/csv", "buffer": text.encode()}
+        )
+
+    first_account(page, site)
+    choose("04/02/2026,CHAI POINT,-60\n04/03/2026,BLINKIT,-642\n")
+    expect(page.get_by_text("These dates fit two readings.")).to_be_visible()
+    expect(page.locator(".preview-rows .date")).to_have_text(["4 Feb 2026", "4 Mar 2026"])
+    page.get_by_role("button", name="Read the month first").click()
+    expect(page.locator(".preview-rows .date")).to_have_text(["2 Apr 2026", "3 Apr 2026"])
+    page.get_by_role("button", name="Import 2 transactions").click()
+    expect(page.get_by_text("2 transactions imported.")).to_be_visible()
+
+    choose("05/06/2026,CHAI POINT,-60\n")
+    expect(page.get_by_text("The dates are read with the month first.")).to_be_visible()
+    expect(page.locator(".preview-rows .date")).to_have_text(["6 May 2026"])
+
+
+def test_a_locked_pdf_asks_for_its_password(page: Page, site: str) -> None:
+    first_account(page, site)
+    page.locator("input[type=file]").set_input_files(SAMPLES / "savings-locked.pdf")
+    expect(page.get_by_text("This PDF is locked")).to_be_visible()
+    box = page.get_by_label("Password for this file")
+    box.fill("wrong")
+    page.get_by_role("button", name="Open file").click()
+    expect(page.get_by_text("That password does not open this PDF")).to_be_visible()
+    box.fill("sample1234")
+    page.get_by_role("button", name="Open file").click()
+    page.get_by_role("button", name="Import 9 transactions").click()
+    expect(page.get_by_text("9 transactions imported.")).to_be_visible()
 
 
 def test_split_shows_up_under_both_categories(page: Page, demo_site: str) -> None:
